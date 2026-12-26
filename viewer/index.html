@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>T-14 Armata 3D Inspector (External &amp; Internal)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <main class="viewport-wrap" aria-label="T-14 Armata interactive 3D viewport">
+      <div id="canvasHost" class="canvas-host"></div>
+
+      <header class="hud-titlebar">
+        <div class="title-block">
+          <h1>T-14 Armata</h1>
+          <p class="subtitle">Live 3D Inspector dari aset <code>T14Armata.cs v1.7.3</code></p>
+        </div>
+        <div class="title-actions">
+          <div class="mode-group" role="group" aria-label="Exterior shell mode">
+            <button type="button" class="btn-seg" data-shell-mode="solid">Solid</button>
+            <button type="button" class="btn-seg is-active" data-shell-mode="ghost">X-Ray Ghost</button>
+            <button type="button" class="btn-seg" data-shell-mode="hidden">Hidden</button>
+          </div>
+          <button type="button" id="togglePanelBtn" class="btn-util" aria-expanded="true" aria-controls="inspectorPanel">
+            Panel
+          </button>
+        </div>
+      </header>
+
+      <nav class="camera-bar" aria-label="Camera presets">
+        <button type="button" class="btn-cam is-active" data-cam="hero">3/4</button>
+        <button type="button" class="btn-cam" data-cam="front">Depan</button>
+        <button type="button" class="btn-cam" data-cam="side">Samping</button>
+        <button type="button" class="btn-cam" data-cam="top">Atas</button>
+        <button type="button" class="btn-cam" data-cam="rear">Belakang</button>
+        <button type="button" class="btn-cam" data-cam="crew">Kapsul Kru</button>
+        <button type="button" class="btn-cam" data-cam="rws">RWS</button>
+      </nav>
+
+      <div id="selectedCard" class="selected-card" hidden aria-live="polite">
+        <div class="selected-head">
+          <span id="selDot" class="swatch"></span>
+          <strong id="selName">Komponen</strong>
+          <button type="button" id="closeSelBtn" class="btn-close" aria-label="Tutup detail komponen">&times;</button>
+        </div>
+        <dl id="selDetails" class="selected-grid"></dl>
+      </div>
+
+      <div id="loadingOverlay" class="loading-overlay" role="status" aria-live="polite">
+        <div class="loading-box">
+          <p id="loadingTitle" class="loading-title">Memuat mesh T-14 Armata...</p>
+          <div class="progress-track">
+            <div id="loadingFill" class="progress-fill"></div>
+          </div>
+          <p id="loadingSub" class="loading-sub">Menyiapkan Three.js dan aset .t14mesh</p>
+        </div>
+      </div>
+
+      <div id="errorBanner" class="error-banner" hidden role="alert">
+        <strong>Gagal memuat aset 3D</strong>
+        <p id="errorMessage"></p>
+      </div>
+
+      <div class="viewport-hint" aria-hidden="true">
+        Drag kiri: putar &middot; Scroll: zoom &middot; Drag kanan: geser &middot; Klik komponen: inspeksi
+      </div>
+    </main>
+
+    <aside id="inspectorPanel" class="inspector-panel" aria-label="Kontrol lapisan dan komponen">
+      <div class="panel-scroll">
+        <section class="panel-section">
+          <h2>Lapisan Model</h2>
+          <div class="layer-list">
+            <label class="layer-item">
+              <input type="checkbox" id="chkHullMesh" checked />
+              <span class="swatch" style="background:#8a9488"></span>
+              <span class="layer-label">Hull Eksternal</span>
+              <span class="layer-meta" id="metaHullTris">mesh</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="chkTurretMesh" checked />
+              <span class="swatch" style="background:#7d877b"></span>
+              <span class="layer-label">Turret Tak Berawak</span>
+              <span class="layer-meta" id="metaTurretTris">mesh</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="chkGunMesh" checked />
+              <span class="swatch" style="background:#6c756b"></span>
+              <span class="layer-label">Meriam 125mm 2A82-1M</span>
+              <span class="layer-meta" id="metaGunTris">mesh</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="chkXray" checked />
+              <span class="swatch" style="background:#26d9f2"></span>
+              <span class="layer-label">Interior X-Ray</span>
+              <span class="layer-meta" id="metaXrayCount">34</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="chkCrew" checked />
+              <span class="swatch" style="background:#4da6ff"></span>
+              <span class="layer-label">Kapsul Kru (v1.5.4)</span>
+              <span class="layer-meta">3</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="chkArmor" />
+              <span class="swatch" style="background:#f59e0b"></span>
+              <span class="layer-label">Pelat Armor &amp; Malachit ERA</span>
+              <span class="layer-meta" id="metaArmorCount">83</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="chkWeapons" checked />
+              <span class="swatch" style="background:#ef4444"></span>
+              <span class="layer-label">Muzzle, Optik &amp; Busur Afghanit</span>
+              <span class="layer-meta">6</span>
+            </label>
+            <label class="layer-item">
+              <input type="checkbox" id="chkGrid" checked />
+              <span class="swatch" style="background:#64748b"></span>
+              <span class="layer-label">Grid Meter &amp; Sumbu Unity</span>
+              <span class="layer-meta">1m</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-head">
+            <h2>Artikulasi Langsung</h2>
+            <button type="button" id="btnAutoRotate" class="btn-tiny" aria-pressed="false">Putar Turret</button>
+          </div>
+
+          <label class="slider-row" for="sldTurretYaw">
+            <span>Turret Yaw</span>
+            <output id="outTurretYaw">0&deg;</output>
+            <input type="range" id="sldTurretYaw" min="-180" max="180" step="1" value="0" />
+          </label>
+          <label class="slider-row" for="sldGunPitch">
+            <span>Elevasi Meriam</span>
+            <output id="outGunPitch">0&deg;</output>
+            <input type="range" id="sldGunPitch" min="-7" max="15" step="0.5" value="0" />
+          </label>
+          <label class="slider-row" for="sldRwsYaw">
+            <span>RWS Kord Yaw</span>
+            <output id="outRwsYaw">0&deg;</output>
+            <input type="range" id="sldRwsYaw" min="-180" max="180" step="1" value="0" />
+          </label>
+          <label class="slider-row" for="sldRwsPitch">
+            <span>RWS Kord Pitch</span>
+            <output id="outRwsPitch">0&deg;</output>
+            <input type="range" id="sldRwsPitch" min="-15" max="60" step="1" value="0" />
+          </label>
+          <label class="slider-row" for="sldExplode">
+            <span>Exploded View</span>
+            <output id="outExplode">0%</output>
+            <input type="range" id="sldExplode" min="0" max="100" step="1" value="0" />
+          </label>
+          <label class="slider-row" for="sldDriveSpeed">
+            <span>Uji Roda &amp; Track</span>
+            <output id="outDriveSpeed">0 km/h</output>
+            <input type="range" id="sldDriveSpeed" min="-20" max="20" step="1" value="0" />
+          </label>
+
+          <div class="btn-row">
+            <button type="button" id="btnResetPose" class="btn-util">Reset Pose</button>
+            <button type="button" id="btnResetArmorOp" class="btn-util">Armor + Interior</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h2>Daftar Komponen</h2>
+          <div class="filter-bar">
+            <input type="search" id="partSearch" placeholder="Cari modul, ERA, kru..." aria-label="Cari komponen" />
+            <select id="partFilter" aria-label="Filter kategori">
+              <option value="all">Semua</option>
+              <option value="xray">Interior X-Ray</option>
+              <option value="armor">Armor &amp; ERA</option>
+              <option value="crew">Kru</option>
+              <option value="marker">Muzzle &amp; Optik</option>
+            </select>
+          </div>
+          <ul id="partList" class="part-list"></ul>
+        </section>
+
+        <section class="panel-section">
+          <h2>Legenda Warna &amp; Sumber Data</h2>
+          <ul class="legend-list">
+            <li><span class="swatch" style="background:#f2b824"></span>Autoloader 32-rd &amp; Hoist</li>
+            <li><span class="swatch" style="background:#f26b1f"></span>Mesin A-85-3A X-12 &amp; Radiator</li>
+            <li><span class="swatch" style="background:#29eb6b"></span>Afghanit APS (10 tabung, 4 radar)</li>
+            <li><span class="swatch" style="background:#2ed9f2"></span>Digital FCS / Irbis-K / CITV</li>
+            <li><span class="swatch" style="background:#4da6ff"></span>Kapsul kru <code>v1.5.4</code> (sejajar &amp; maju)</li>
+            <li><span class="swatch" style="background:#5eead4"></span>3 Peluncur Asap (48 granat: 2&times;12 pod + 1&times;24 atap kiri)</li>
+            <li><span class="swatch" style="background:#f59e0b"></span>Malachit ERA (Composite = biru baja)</li>
+          </ul>
+          <p class="source-note">
+            Koordinat di-render langsung dari <code>T14Armata.cs v1.7.3</code> dan mesh
+            <code>hull/turret/gun.t14mesh</code>. Model 3D Kord 12.7mm yaw+pitch pada trunnion #6,
+            mortar asap atap 3&times;8 kiri (24 tabung, yaw -33.02&deg;), &amp; Afghanit APS anti-APFSDS.
+          </p>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <script src="./vendor/three.min.js" defer></script>
+  <script src="./vendor/OrbitControls.js" defer></script>
+  <script src="./t14data.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>
