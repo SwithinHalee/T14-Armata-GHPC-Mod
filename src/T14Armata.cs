@@ -30,7 +30,7 @@ using GHPC.Vehicle;
 using GHPC.Weaponry;
 using GHPC.Weapons;
 
-[assembly: MelonInfo(typeof(T14ArmataMod.T14Mod), "T-14 Armata", "1.7.5", "Custom")]
+[assembly: MelonInfo(typeof(T14ArmataMod.T14Mod), "T-14 Armata", "1.8.8", "Custom")]
 [assembly: MelonGame("Radian Simulations LLC", "GHPC")]
 
 namespace T14ArmataMod
@@ -45,6 +45,8 @@ namespace T14ArmataMod
         public static MelonPreferences_Entry<float> AfghanitArcHalfAngle;
         public static MelonPreferences_Entry<bool> ShowApsHud;
         public static MelonPreferences_Entry<bool> ShowTvdCrosshairGui;
+        public static MelonPreferences_Entry<bool> ShowThreatHighlight;
+        public static MelonPreferences_Entry<bool> TopAttackAtgmEnabled;
         public static MelonPreferences_Entry<float> ReloadSeconds;
         public static MelonPreferences_Entry<float> ApfsdsPenMm;
         public static MelonPreferences_Entry<float> ApfsdsVelocity;
@@ -71,9 +73,11 @@ namespace T14ArmataMod
             AfghanitArcHalfAngle = Category.CreateEntry<float>("AfghanitArcHalfAngle", 115f, "Afghanit horizontal half-arc from turret front (deg, 180=360 deg)");
             ShowApsHud = Category.CreateEntry<bool>("ShowApsHud", true, "Show Afghanit APS HUD badge");
             ShowTvdCrosshairGui = Category.CreateEntry<bool>("ShowTvdCrosshairGui", true, "Show T-90M-style digital TVD crosshair & telemetry overlay in Gunner/RWS TVD");
+            ShowThreatHighlight = Category.CreateEntry<bool>("ShowThreatHighlight", true, "Highlight enemy units and infantry actively aiming at your T-14");
+            TopAttackAtgmEnabled = Category.CreateEntry<bool>("TopAttackAtgmEnabled", true, "Enable Javelin-style Fire-and-Forget IR Top-Attack mode on 3UBK25 Sokol-V ATGM (toggle in-game with J)");
             ReloadSeconds = Category.CreateEntry<float>("ReloadSeconds", 5.5f, "2A82-1M autoloader cycle time in seconds");
-            ApfsdsPenMm = Category.CreateEntry<float>("ApfsdsPenMm", 900f, "3BM69 Vacuum-1 RHA penetration (mm)");
-            ApfsdsVelocity = Category.CreateEntry<float>("ApfsdsVelocity", 2050f, "3BM69 Vacuum-1 muzzle velocity (m/s)");
+            ApfsdsPenMm = Category.CreateEntry<float>("ApfsdsPenMm_3BM70", 1000f, "3BM70 Vacuum-2 RHA penetration (mm)");
+            ApfsdsVelocity = Category.CreateEntry<float>("ApfsdsVelocity", 2050f, "3BM70 Vacuum-2 muzzle velocity (m/s)");
             ArmorMultiplier = Category.CreateEntry<float>("CustomArmorMultiplier", 1.0f, "Overall armor thickness multiplier for T-14 fitted composite & Malachit ERA");
             ThermalDefaultBlackHot = Category.CreateEntry<bool>("ThermalDefaultBlackHot", false, "Start thermal in Black-Hot instead of White-Hot (toggle anytime with LCtrl+T)");
             ThermalTerrainBoost = Category.CreateEntry<float>("ThermalTerrainBoost", 0.35f, "Thermal terrain visibility boost (0.0 = T-90M pure linear, 0.35 = crisp visible hills/terrain + bright targets)");
@@ -376,20 +380,20 @@ namespace T14ArmataMod
                     }
                 }
 
-                // Force FLIR keyword, CameraIsThermal=1 & _surfShader.maximumLOD=50 every frame so modded vehicles
-                // (e.g. T-80U / BMP-2M) never intermittently drop back to green day-color albedo!
-                FLIR.SetFLIR(true, true);
+                // Directly enforce FLIR keyword, CameraIsThermal=1 & _surfShader.maximumLOD=50 without triggering
+                // QualitySettings.set_shadows() or ScreenSpaceReflections lookups every frame (prevents green-vehicle glitch at ~0 CPU cost!)
+                Shader.EnableKeyword("FLIR");
+                Shader.SetGlobalFloat("CameraIsThermal", 1f);
+                Shader surfS = (FlirSurfShaderField != null) ? (FlirSurfShaderField.GetValue(null) as Shader) : null;
+                if (surfS != null && surfS.maximumLOD != 50) surfS.maximumLOD = 50;
                 _flirPrefixForced = true;
 
                 if (!_loggedFlirDiag)
                 {
                     _loggedFlirDiag = true;
-                    Shader ss = (FlirSurfShaderField != null) ? (FlirSurfShaderField.GetValue(null) as Shader) : null;
                     MelonLogger.Msg("[T14Armata][FLIR] Thermal diag: mat=" + (bw != null ? bw.name : "null") +
                         " shader=" + (bw != null && bw.shader != null ? bw.shader.name : "null") +
-                        " hasRamp=" + (bw != null && bw.HasProperty("_ColorRamp")) +
-                        " hasUseRamp=" + (bw != null && bw.HasProperty("_UseColorRamp")) +
-                        " surfShader=" + (ss != null ? ss.name + " (maxLOD=" + ss.maximumLOD + ")" : "null"));
+                        " surfShader=" + (surfS != null ? surfS.name + " (maxLOD=" + surfS.maximumLOD + ")" : "null"));
                 }
             }
             catch { }
@@ -399,7 +403,14 @@ namespace T14ArmataMod
         {
             if (!_flirPrefixForced) return;
             _flirPrefixForced = false;
-            try { FLIR.SetFLIR(false, false); } catch { }
+            try
+            {
+                Shader.DisableKeyword("FLIR");
+                Shader.SetGlobalFloat("CameraIsThermal", 0f);
+                Shader surfS = (FlirSurfShaderField != null) ? (FlirSurfShaderField.GetValue(null) as Shader) : null;
+                if (surfS != null && surfS.maximumLOD != -1) surfS.maximumLOD = -1;
+            }
+            catch { }
         }
 
         public static void SpawnerAwakePostfix(UnitSpawner __instance)
@@ -1624,22 +1635,20 @@ namespace T14ArmataMod
         private static readonly FieldInfo CameraSlotFovIndexField = AccessTools.Field(typeof(CameraSlot), "<FovIndex>k__BackingField");
         internal static T14ArmataController ActivePlayerT14;
         private CameraSlot _lastPlayerSlot;
-        private float _nextThermalFireDiagTime;
         private int _rwsFeedFixAttempts;
-        private static readonly FieldInfo WeaponCycleRemField = AccessTools.Field(typeof(WeaponSystem), "_cycleTimeRemaining");
-        private static readonly FieldInfo WeaponBreechDmgField = AccessTools.Field(typeof(WeaponSystem), "_breechDamaged");
         private static readonly FieldInfo FeedLockedClipField = AccessTools.Field(typeof(AmmoFeed), "_queuedClipTypeLockedIn");
         private static readonly FieldInfo FeedQueuedClipField = AccessTools.Field(typeof(AmmoFeed), "<QueuedClipType>k__BackingField");
         private static readonly MethodInfo FeedLoadedClipGetter = AccessTools.PropertyGetter(typeof(AmmoFeed), "LoadedClip");
         private static readonly MethodInfo FeedTryClipMethod = AccessTools.Method(typeof(AmmoFeed), "TryFinalFeedNewClip", new Type[] { typeof(int) });
         private static readonly MethodInfo FeedTryRoundMethod = AccessTools.Method(typeof(AmmoFeed), "TryFinalFeedNewRound", new Type[] { typeof(bool) });
-        private static readonly FieldInfo FcsAngleGateField = AccessTools.Field(typeof(FireControlSystem), "_angleGateActive");
-        private static readonly FieldInfo FcsOutOfAngleField = AccessTools.Field(typeof(FireControlSystem), "_outOfAngle");
-        private static readonly MethodInfo WmMovementLockedGetter = AccessTools.PropertyGetter(typeof(CrewBrainWeaponsModule), "MovementLockedOut");
-        private static readonly MethodInfo InputUtilMainPlayerProp = AccessTools.PropertyGetter(typeof(InputUtil), "MainPlayer");
-        private static readonly MethodInfo RewiredGetButtonMethod = (InputUtilMainPlayerProp != null && InputUtilMainPlayerProp.ReturnType != null)
-            ? AccessTools.Method(InputUtilMainPlayerProp.ReturnType, "GetButton", new Type[] { typeof(string) })
-            : null;
+        private class CachedUnitBounds
+        {
+            public Renderer[] Renderers;
+            public Bounds WorldBounds;
+            public float NextRendScanTime;
+            public float NextBoundsTime;
+        }
+        private static readonly Dictionary<int, CachedUnitBounds> UnitBoundsCache = new Dictionary<int, CachedUnitBounds>();
         private static GameObject _cachedDonorSmokePrefab;
         private static string _cachedDonorSmokeSource;
         private static VehicleSmokeManager _cachedDonorSmokeVsm;
@@ -1670,6 +1679,32 @@ namespace T14ArmataMod
         private readonly List<MeshRenderer> _t14XrayRenderers = new List<MeshRenderer>();
         private readonly List<Renderer> _hiddenDonorRenderers = new List<Renderer>();
         private readonly HashSet<int> _hiddenDonorIds = new HashSet<int>();
+        private readonly HashSet<int> _hookedRackIds = new HashSet<int>();
+        private readonly List<KeyValuePair<GHPC.Weapons.AmmoRack, Action>> _rackUnsubList = new List<KeyValuePair<GHPC.Weapons.AmmoRack, Action>>();
+        private Transform _atgmAimProxy;
+
+        internal struct ThreatEntry
+        {
+            public Unit TargetUnit;
+            public bool IsInfantry;
+            public bool IsGuidingAtgm;
+            public bool IsLocked;
+            public float DistM;
+            public bool IsOnScreen;
+            public Rect ScreenRect;
+            public float RelBearingDeg;
+        }
+        internal readonly List<ThreatEntry> ActiveThreats = new List<ThreatEntry>();
+        private float _nextThreatScanTime;
+
+        // Fire-and-Forget IR Top-Attack ATGM state (Javelin-style, toggle with 'J'!)
+        internal bool TopAttackModeEnabled = true;
+        internal bool IsAtgmSelected;
+        internal Unit TopAttackLockCandidate;
+        internal bool HasTopAttackLockRect;
+        internal Rect TopAttackLockRect;
+        internal float TopAttackLockDistM;
+        private bool _hookedMainFired;
 
         // Independent RWS 12.7mm Kord state (works in Commander/RWS TVD AND 3rd-person view!)
         internal int RwsAmmoRemaining;
@@ -1699,6 +1734,26 @@ namespace T14ArmataMod
         private void OnDestroy()
         {
             StopRwsAudio();
+            if (_hookedMainFired && MainWeapon != null)
+            {
+                try { MainWeapon.Fired -= OnMainWeaponFired; } catch { }
+                _hookedMainFired = false;
+            }
+            for (int i = 0; i < _rackUnsubList.Count; i++)
+            {
+                try
+                {
+                    GHPC.Weapons.AmmoRack rk = _rackUnsubList[i].Key;
+                    if (rk != null) rk.AmmoSetupChanged -= _rackUnsubList[i].Value;
+                }
+                catch { }
+            }
+            _rackUnsubList.Clear();
+            if (ActivePlayerT14 == this)
+            {
+                ActivePlayerT14 = null;
+                UnitBoundsCache.Clear();
+            }
             if (_armorRigRoot != null)
             {
                 UnityEngine.Object.Destroy(_armorRigRoot);
@@ -1735,7 +1790,7 @@ namespace T14ArmataMod
             SyncMainFeedAndRacksToUpgradedAmmo();
             if (_hasBalancedCoM && _vehicleRb != null) _vehicleRb.centerOfMass = _balancedCoM;
 
-            MelonLogger.Msg("[T14Armata] v1.7.5 fully initialized on " + gameObject.name);
+            MelonLogger.Msg("[T14Armata] v1.8.7 fully initialized on " + gameObject.name);
         }
 
         private bool IsOurVisualNode(Transform t)
@@ -2280,14 +2335,21 @@ namespace T14ArmataMod
                 EnsureRwsFeedLoaded(RoofWeapon.Feed);
             }
 
-            // 2B. Thermal firing state diagnostics (rate-limited, logs only on click/Space in thermal)
-            if (isThermal && active != null && !active.IsExterior &&
-                Time.time >= _nextThermalFireDiagTime &&
-                (Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.Space) || Input.GetMouseButton(0) || Input.GetKey(KeyCode.Space)))
+            // 2C. Keep 3UBK25 Sokol-V ATGM guidance aligned straight down the active gunner sight crosshair
+            SyncAtgmGuidanceProxy(active, inCommanderRws);
+
+            // 2D. Lightweight threat scanner for enemy vehicles & infantry actively aiming at us
+            if (T14Config.ShowThreatHighlight.Value)
             {
-                _nextThermalFireDiagTime = Time.time + 0.5f;
-                LogThermalFireDiag(active, inCommanderRws);
+                UpdateThreatHighlights();
             }
+            else if (ActiveThreats.Count > 0)
+            {
+                ActiveThreats.Clear();
+            }
+
+            // 2E. Javelin-style IR Top-Attack ATGM mode toggle ('J') & automatic crosshair lock acquisition
+            UpdateTopAttackAtgmSeeker(active, inCommanderRws);
 
             // 3. Hunter-Killer Designate ('T' / 'H') & Instant Gunner Handoff ('Shift + T')
             UpdateHunterKillerSystem(active, inCommanderRws);
@@ -2653,7 +2715,7 @@ namespace T14ArmataMod
 
             if (Camera.main == null) return;
 
-            if (_cachedSceneUnits == null || Time.time - _lastTrackRefreshTime > 2.0f)
+            if (_cachedSceneUnits == null || Time.time - _lastTrackRefreshTime > 3.5f)
             {
                 _lastTrackRefreshTime = Time.time;
                 _cachedSceneUnits = UnityEngine.Object.FindObjectsOfType<Unit>();
@@ -2798,97 +2860,6 @@ namespace T14ArmataMod
             }
         }
 
-        private void LogThermalFireDiag(CameraSlot active, bool inCommanderRws)
-        {
-            try
-            {
-                PlayerInput pi = PlayerInput.Instance;
-                ICrewBrain brain = (pi != null) ? pi.CurrentPlayerCrewBrain : null;
-                CrewBrainWeaponsModule wm = (brain != null) ? brain.WeaponsModule : null;
-                WeaponSystemInfo wsi = (wm != null) ? wm.ActiveWeapon : null;
-                WeaponSystem w = (wsi != null) ? wsi.Weapon : null;
-                FireControlSystem fcs = (w != null) ? w.FCS : null;
-
-                bool rewFire = false;
-                try
-                {
-                    if (InputUtilMainPlayerProp != null && RewiredGetButtonMethod != null)
-                    {
-                        object mp = InputUtilMainPlayerProp.Invoke(null, null);
-                        if (mp != null) rewFire = (bool)RewiredGetButtonMethod.Invoke(mp, new object[] { "Fire" });
-                    }
-                }
-                catch { }
-
-                bool angleGate = false, outOfAng = false;
-                float maxOff = 0f;
-                if (fcs != null)
-                {
-                    if (FcsAngleGateField != null) angleGate = (bool)FcsAngleGateField.GetValue(fcs);
-                    if (FcsOutOfAngleField != null) outOfAng = (bool)FcsOutOfAngleField.GetValue(fcs);
-                    if (fcs.GatedAimablePlatforms != null)
-                    {
-                        for (int i = 0; i < fcs.GatedAimablePlatforms.Length; i++)
-                        {
-                            AimablePlatform ap = fcs.GatedAimablePlatforms[i];
-                            if (ap != null && ap.DegreesOffset > maxOff) maxOff = ap.DegreesOffset;
-                        }
-                    }
-                }
-
-                string cycRemS = "?", breechDmgS = "?", breechAmmo = "null", reloadS = "?", clipRemS = "?";
-                if (w != null)
-                {
-                    if (WeaponCycleRemField != null)
-                    {
-                        try { cycRemS = ((float)WeaponCycleRemField.GetValue(w)).ToString("F2"); } catch { }
-                    }
-                    if (WeaponBreechDmgField != null) breechDmgS = WeaponBreechDmgField.GetValue(w).ToString();
-                    if (w.Feed != null)
-                    {
-                        if (w.Feed.AmmoTypeInBreech != null) breechAmmo = w.Feed.AmmoTypeInBreech.Name;
-                        reloadS = w.Feed.Reloading.ToString();
-                        clipRemS = w.CurrentClipRemainingCount.ToString();
-                    }
-                }
-
-                string moveLockS = "?";
-                if (wm != null && WmMovementLockedGetter != null)
-                {
-                    try { moveLockS = WmMovementLockedGetter.Invoke(wm, null).ToString(); } catch { }
-                }
-
-                float curSpd = (UnitComp != null && UnitComp.Chassis != null) ? UnitComp.Chassis.GetScalarSpeed() : 0f;
-                string excl = (active.ExclusiveWeapons != null) ? active.ExclusiveWeapons.Length.ToString() : "null";
-
-                MelonLogger.Msg(string.Format(
-                    "[T14Armata][ThermalFireDiag] slot='{0}' vis={1} rws={2} avail={3} freeLook={4} excl={5} | canGun={6} canShoot={7} bino={8} susp={9} blkKb={10} menu={11} ts={12:F2} rewFire={13} m0={14} spc={15} | wep='{16}' role={17} able={18} fcsBlk={19}(gate={20},out={21},maxOff={22:F2},lim={23:F1}) cycRem={24} rld={25} clip={26} bDmg={27} bAmmo='{28}' mslBlk={29} moveLock={30} spd={31:F1}/{32:F1} trk={33} hk={34}",
-                    active.name, active.VisionType, inCommanderRws, active.IsAvailable, active.AllowFreeLook, excl,
-                    pi != null && pi.PlayerCanControlGunnerNow,
-                    pi != null && pi.PlayerCanShoot,
-                    pi != null && pi.UsingBinoculars,
-                    pi != null && pi.SuspendGunnerInputs,
-                    pi != null && pi.BlockKeyboardInput,
-                    pi != null && pi.IsMenuOverridingAction,
-                    Time.timeScale,
-                    rewFire, Input.GetMouseButton(0), Input.GetKey(KeyCode.Space),
-                    wsi != null ? wsi.Name : "null",
-                    wsi != null ? wsi.Role.ToString() : "null",
-                    w != null && w.AbleToFire,
-                    fcs != null && fcs.FiringBlocked, angleGate, outOfAng, maxOff, fcs != null ? fcs.FireGateAngle : -1f,
-                    cycRemS, reloadS, clipRemS, breechDmgS, breechAmmo,
-                    w != null && w.BlockedByMissileGuidance,
-                    moveLockS,
-                    curSpd, w != null ? w.MaxSpeedToFire : -1f,
-                    TrackedTarget != null ? TrackedTarget.name : "none",
-                    HunterKillerActive));
-            }
-            catch (Exception ex)
-            {
-                MelonLogger.Warning("[T14Armata][ThermalFireDiag] err: " + ex.Message);
-            }
-        }
-
         private void EnsureRwsFeedLoaded(AmmoFeed rwsFeed)
         {
             if (rwsFeed == null || _cachedKordClip == null) return;
@@ -2982,7 +2953,7 @@ namespace T14ArmataMod
             return true;
         }
 
-        private static Vector3 GetUnitCenterWorld(Unit u)
+        internal static Vector3 GetUnitCenterWorld(Unit u)
         {
             if (u == null) return Vector3.zero;
             Bounds b;
@@ -2990,31 +2961,57 @@ namespace T14ArmataMod
             return u.transform.position + Vector3.up * 1.2f;
         }
 
-        private static bool TryGetUnitWorldBounds(Unit u, out Bounds result)
+        internal static bool TryGetUnitWorldBounds(Unit u, out Bounds result)
         {
             result = new Bounds();
             if (u == null) return false;
 
-            bool hasAny = false;
-            Vector3 refPos = u.transform.position;
-            Renderer[] rends = u.GetComponentsInChildren<Renderer>(false);
-            for (int i = 0; i < rends.Length; i++)
+            int id = u.GetInstanceID();
+            float now = Time.time;
+            CachedUnitBounds cb;
+            if (!UnitBoundsCache.TryGetValue(id, out cb))
             {
-                Renderer r = rends[i];
-                if (r == null || !r.enabled) continue;
-                if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
-                Bounds rb = r.bounds;
-                if (rb.size.sqrMagnitude < 0.01f) continue;
-                if ((rb.center - refPos).sqrMagnitude > 49f || rb.size.magnitude > 18f) continue;
-                if (!hasAny) { result = rb; hasAny = true; }
-                else result.Encapsulate(rb);
+                if (UnitBoundsCache.Count > 256) UnitBoundsCache.Clear();
+                cb = new CachedUnitBounds();
+                UnitBoundsCache[id] = cb;
+            }
+
+            if (now < cb.NextBoundsTime && cb.WorldBounds.size.sqrMagnitude > 0.01f)
+            {
+                result = cb.WorldBounds;
+                return true;
+            }
+
+            Vector3 refPos = u.transform.position;
+            if (cb.Renderers == null || now >= cb.NextRendScanTime)
+            {
+                cb.Renderers = u.GetComponentsInChildren<Renderer>(false);
+                cb.NextRendScanTime = now + 4.0f;
+            }
+
+            bool hasAny = false;
+            Renderer[] rends = cb.Renderers;
+            if (rends != null)
+            {
+                for (int i = 0; i < rends.Length; i++)
+                {
+                    Renderer r = rends[i];
+                    if (r == null || !r.enabled) continue;
+                    if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
+                    Bounds rb = r.bounds;
+                    if (rb.size.sqrMagnitude < 0.01f) continue;
+                    if ((rb.center - refPos).sqrMagnitude > 49f || rb.size.magnitude > 18f) continue;
+                    if (!hasAny) { result = rb; hasAny = true; }
+                    else result.Encapsulate(rb);
+                }
             }
 
             if (!hasAny)
             {
                 result = new Bounds(refPos + Vector3.up * 1.2f, new Vector3(3.2f, 2.2f, 6.2f));
-                return true;
             }
+            cb.WorldBounds = result;
+            cb.NextBoundsTime = now + 0.20f;
             return true;
         }
 
@@ -3345,6 +3342,307 @@ namespace T14ArmataMod
             catch { }
         }
 
+        private void UpdateTopAttackAtgmSeeker(CameraSlot active, bool inCommanderRws)
+        {
+            IsAtgmSelected = false;
+            TopAttackLockCandidate = null;
+            HasTopAttackLockRect = false;
+
+            if (!T14Config.TopAttackAtgmEnabled.Value) return;
+            if (MainWeapon == null || MainWeapon.CurrentAmmoType == null) return;
+            AmmoType cur = MainWeapon.CurrentAmmoType;
+            bool isAtgm = (cur.Guidance != AmmoType.GuidanceType.Unguided) ||
+                          (cur.ShortName == AmmoType.AmmoShortName.Missile);
+            if (!isAtgm || inCommanderRws || (active != null && active.IsExterior)) return;
+
+            IsAtgmSelected = true;
+
+            if (!PlayerInput.Instance.BlockKeyboardInput && Input.GetKeyDown(KeyCode.J))
+            {
+                TopAttackModeEnabled = !TopAttackModeEnabled;
+                MelonLogger.Msg("[T14Armata][IR-ATGM] Mode switched -> " +
+                    (TopAttackModeEnabled ? "IR TOP-ATTACK [Fire-and-Forget]" : "DIRECT SACLOS [Manual Crosshair]"));
+            }
+
+            if (!TopAttackModeEnabled || Camera.main == null) return;
+
+            if (_cachedSceneUnits == null || Time.time - _lastTrackRefreshTime > 3.5f)
+            {
+                _lastTrackRefreshTime = Time.time;
+                _cachedSceneUnits = UnityEngine.Object.FindObjectsOfType<Unit>();
+            }
+
+            Unit cand = (TrackedTarget != null && !TrackedTarget.Destroyed)
+                ? TrackedTarget
+                : FindBestVisibleTargetNearCrosshair(6.0f);
+
+            if (cand != null && cand != UnitComp && !cand.Destroyed)
+            {
+                TopAttackLockCandidate = cand;
+                TopAttackLockDistM = Vector3.Distance(Camera.main.transform.position, GetUnitCenterWorld(cand));
+                Rect sr;
+                if (TryProjectUnitScreenBounds(cand, out sr))
+                {
+                    TopAttackLockRect = sr;
+                    HasTopAttackLockRect = true;
+                }
+            }
+        }
+
+        private void OnMainWeaponFired(AmmoType ammo, LiveRound round)
+        {
+            try
+            {
+                if (round == null || ammo == null) return;
+                if (!T14Config.TopAttackAtgmEnabled.Value || !TopAttackModeEnabled) return;
+                bool isAtgm = (ammo.Guidance != AmmoType.GuidanceType.Unguided) ||
+                              (ammo.ShortName == AmmoType.AmmoShortName.Missile);
+                if (!isAtgm) return;
+
+                Unit lockUnit = null;
+                Vector3 fallbackPt = transform.position + transform.forward * 800f;
+                if (TrackedTarget != null && !TrackedTarget.Destroyed)
+                {
+                    lockUnit = TrackedTarget;
+                    fallbackPt = GetUnitCenterWorld(lockUnit);
+                }
+                else if (TopAttackLockCandidate != null && !TopAttackLockCandidate.Destroyed)
+                {
+                    lockUnit = TopAttackLockCandidate;
+                    fallbackPt = GetUnitCenterWorld(lockUnit);
+                }
+                else if (Camera.main != null)
+                {
+                    Vector3 cp = Camera.main.transform.position;
+                    Vector3 cf = Camera.main.transform.forward;
+                    RaycastHit hit;
+                    if (Physics.Raycast(cp + cf * 3.0f, cf, out hit, 4500f))
+                    {
+                        fallbackPt = hit.point;
+                        Unit hu = CodeUtils.GetParentUnitFollowAware(hit.transform);
+                        if (hu != null && hu != UnitComp && !hu.Destroyed) lockUnit = hu;
+                    }
+                    else
+                    {
+                        fallbackPt = cp + cf * 1500f;
+                    }
+                }
+
+                // Detach from manual GuidanceUnit so turret rotation / driving away NEVER steers the FnF missile!
+                if (MainWeapon != null && MainWeapon.GuidanceUnit != null && MainWeapon.GuidanceUnit.CurrentMissiles != null)
+                {
+                    MainWeapon.GuidanceUnit.CurrentMissiles.Remove(round);
+                }
+
+                round.Guided = true;
+                round.UseGravity = false;
+                round.SkipGuidanceLockout = true;
+                T14IrTopAttackGuidance.Register(round, UnitComp, lockUnit, fallbackPt);
+            }
+            catch (Exception ex)
+            {
+                MelonLogger.Warning("[T14Armata][IR-ATGM] Launch hook warning: " + ex.Message);
+            }
+        }
+
+        private void SyncAtgmGuidanceProxy(CameraSlot active, bool inCommanderRws)
+        {
+            if (_atgmAimProxy == null) return;
+            try
+            {
+                if (PlayerInput.Instance != null && PlayerInput.Instance.CurrentPlayerUnit == UnitComp &&
+                    active != null && !active.IsExterior && !inCommanderRws && Camera.main != null)
+                {
+                    _atgmAimProxy.position = Camera.main.transform.position;
+                    _atgmAimProxy.rotation = Camera.main.transform.rotation;
+                }
+                else if (GunnerDaySlot != null)
+                {
+                    _atgmAimProxy.position = GunnerDaySlot.transform.position;
+                    _atgmAimProxy.rotation = GunnerDaySlot.transform.rotation;
+                }
+                else if (GunAnchor != null)
+                {
+                    _atgmAimProxy.position = GunAnchor.position;
+                    _atgmAimProxy.rotation = GunAnchor.rotation;
+                }
+            }
+            catch { }
+        }
+
+        private void UpdateThreatHighlights()
+        {
+            if (UnitComp == null || Camera.main == null) return;
+
+            if (_cachedSceneUnits == null || Time.time - _lastTrackRefreshTime > 3.5f)
+            {
+                _lastTrackRefreshTime = Time.time;
+                _cachedSceneUnits = UnityEngine.Object.FindObjectsOfType<Unit>();
+            }
+
+            if (Time.time >= _nextThreatScanTime)
+            {
+                _nextThreatScanTime = Time.time + 0.12f;
+                ActiveThreats.Clear();
+
+                Vector3 myCenter = GetUnitCenterWorld(UnitComp);
+                Faction myFaction = UnitComp.Allegiance;
+
+                for (int i = 0; i < _cachedSceneUnits.Length; i++)
+                {
+                    Unit u = _cachedSceneUnits[i];
+                    if (u == null || u == UnitComp || u.Destroyed || u.UnitIncapacitated || !u.gameObject.activeInHierarchy) continue;
+                    if (u.Allegiance == myFaction || u.Allegiance == Faction.Neutral) continue;
+
+                    bool isInf = (u is GHPC.Infantry.InfantryUnit);
+                    Vector3 enemyPos = GetUnitCenterWorld(u);
+                    Vector3 toUs = myCenter - enemyPos;
+                    float dist = toUs.magnitude;
+                    float maxDist = isInf ? 750f : 2600f;
+                    if (dist < 4f || dist > maxDist) continue;
+
+                    bool lockedUs = false;
+                    bool aimingUs = false;
+                    bool guidingAtgm = false;
+                    UnitInfoBroker ib = u.InfoBroker;
+                    if (ib != null)
+                    {
+                        guidingAtgm = ib.IsGuidingMissile;
+                        if (ib.CurrentTarget != null && ib.CurrentTarget.Owner == UnitComp)
+                        {
+                            lockedUs = true;
+                        }
+                        if (ib.AI != null)
+                        {
+                            if (!lockedUs && ib.AI.Target != null && ib.AI.Target.Owner == UnitComp)
+                            {
+                                lockedUs = true;
+                            }
+                            if (lockedUs && ib.AI.IsAimingAtTarget)
+                            {
+                                aimingUs = true;
+                            }
+                        }
+                        // Aim-cone check catches turrets/ATGM/infantry pointing at us before/during lock
+                        if (!aimingUs)
+                        {
+                            float headingToUs = Mathf.Atan2(toUs.x, toUs.z) * Mathf.Rad2Deg;
+                            float deltaYaw = Mathf.Abs(Mathf.DeltaAngle(ib.AimHeading, headingToUs));
+                            float cone = isInf ? 13f : (guidingAtgm ? 12f : 7f);
+                            if (deltaYaw <= cone)
+                            {
+                                aimingUs = true;
+                            }
+                        }
+                    }
+
+                    if (!aimingUs && u.AimablePlatforms != null && u.AimablePlatforms.Length > 0)
+                    {
+                        Vector3 dirToUs = toUs / dist;
+                        float cone = isInf ? 13f : 6.5f;
+                        for (int p = 0; p < u.AimablePlatforms.Length; p++)
+                        {
+                            AimablePlatform ap = u.AimablePlatforms[p];
+                            if (ap == null || ap.Transform == null) continue;
+                            if (Vector3.Angle(ap.Transform.forward, dirToUs) <= cone)
+                            {
+                                aimingUs = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!lockedUs && !aimingUs) continue;
+                    if (!HasLosBetweenUnits(enemyPos + Vector3.up * 0.4f, myCenter, u, UnitComp)) continue;
+
+                    ThreatEntry te = new ThreatEntry();
+                    te.TargetUnit = u;
+                    te.IsInfantry = isInf;
+                    te.IsGuidingAtgm = guidingAtgm && (lockedUs || aimingUs);
+                    te.IsLocked = lockedUs;
+                    te.DistM = dist;
+                    ActiveThreats.Add(te);
+                }
+            }
+
+            // Refresh screen projections every frame so highlight boxes stay glued to targets
+            Transform camT = Camera.main.transform;
+            Vector3 camFwdXZ = new Vector3(camT.forward.x, 0f, camT.forward.z);
+            if (camFwdXZ.sqrMagnitude < 0.0001f) camFwdXZ = Vector3.forward;
+            float camYaw = Mathf.Atan2(camFwdXZ.x, camFwdXZ.z) * Mathf.Rad2Deg;
+            Vector3 myPos = transform.position;
+
+            for (int i = 0; i < ActiveThreats.Count; i++)
+            {
+                ThreatEntry te = ActiveThreats[i];
+                if (te.TargetUnit == null || te.TargetUnit.Destroyed || !te.TargetUnit.gameObject.activeInHierarchy)
+                {
+                    ActiveThreats.RemoveAt(i);
+                    i--;
+                    continue;
+                }
+                Vector3 wp = GetUnitCenterWorld(te.TargetUnit);
+                Vector3 d = wp - myPos;
+                te.DistM = Vector3.Distance(camT.position, wp);
+                float bearing = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+                te.RelBearingDeg = Mathf.DeltaAngle(camYaw, bearing);
+
+                Rect sr;
+                if (TryProjectUnitScreenBounds(te.TargetUnit, out sr) &&
+                    sr.xMax > 0f && sr.xMin < Screen.width && sr.yMax > 0f && sr.yMin < Screen.height)
+                {
+                    te.IsOnScreen = true;
+                    te.ScreenRect = sr;
+                }
+                else
+                {
+                    te.IsOnScreen = false;
+                }
+                ActiveThreats[i] = te;
+            }
+        }
+
+        private static bool HasLosBetweenUnits(Vector3 fromPos, Vector3 toPos, Unit fromUnit, Unit toUnit)
+        {
+            Vector3 dir = toPos - fromPos;
+            float dist = dir.magnitude;
+            if (dist < 3f) return true;
+            RaycastHit hit;
+            if (Physics.Raycast(fromPos, dir / dist, out hit, dist - 2.0f))
+            {
+                Unit hitU = CodeUtils.GetParentUnitFollowAware(hit.transform);
+                return (hitU == fromUnit || hitU == toUnit);
+            }
+            return true;
+        }
+
+        private void HideRackRenderersOnly(GHPC.Weapons.AmmoRack rk)
+        {
+            if (rk == null) return;
+            try
+            {
+                Renderer[] rrs = rk.GetComponentsInChildren<Renderer>(true);
+                for (int ri = 0; ri < rrs.Length; ri++)
+                {
+                    if (rrs[ri] != null && rrs[ri].enabled) rrs[ri].enabled = false;
+                }
+                HideAmmoSlotList(rk, AmmoRackVisualSlotsField);
+                HideAmmoSlotList(rk, AmmoRackChargeSlotsField);
+            }
+            catch { }
+        }
+
+        private void HookRackHideCallback(GHPC.Weapons.AmmoRack rk)
+        {
+            if (rk == null || rk.gameObject.name == "T14_Kord_RWS_Rack") return;
+            int id = rk.GetInstanceID();
+            if (!_hookedRackIds.Add(id)) return;
+            GHPC.Weapons.AmmoRack captured = rk;
+            Action handler = delegate { HideRackRenderersOnly(captured); };
+            rk.AmmoSetupChanged += handler;
+            _rackUnsubList.Add(new KeyValuePair<GHPC.Weapons.AmmoRack, Action>(rk, handler));
+        }
+
         private void SyncAnchorsAndWeaponMuzzles()
         {
             // Only manually drive TurretAnchor if fallback mode (not natively parented to _turretBone)
@@ -3425,6 +3723,9 @@ namespace T14ArmataMod
             }
 
             SyncAnchorsAndWeaponMuzzles();
+            SyncAtgmGuidanceProxy(CameraSlot.ActiveInstance,
+                CameraSlot.ActiveInstance != null && CommanderRwsSlot != null &&
+                (CameraSlot.ActiveInstance == CommanderRwsSlot || CameraSlot.ActiveInstance == CommanderRwsSlot.LinkedNightSight));
 
             // Sync rotating CRWS 3D model (yaw) + 12.7mm Kord gun mount (pitch around real #6 trunnion pin)!
             if (_crwsVisualTransform != null && RwsYawPlatform != null)
@@ -3796,6 +4097,11 @@ namespace T14ArmataMod
             string donorArmorTag = "Untagged";
             bool donorIsTrigger = false;
 
+            if (ActivePlayerT14 == this)
+            {
+                ActivePlayerT14 = null;
+                UnitBoundsCache.Clear();
+            }
             if (_armorRigRoot != null) UnityEngine.Object.Destroy(_armorRigRoot);
             _armorRigRoot = new GameObject("T14_ArmorRig_" + gameObject.GetInstanceID());
             _armorHullHolder = CreateKinematicArmorHolder(_armorRigRoot.transform, "T14_ArmorHullHolder", _hullAnchor);
@@ -4173,6 +4479,11 @@ namespace T14ArmataMod
             // 4. Build dedicated T-14 Armata X-Ray Interior Cutaway Modules (shown cleanly when pressing 'O' or in AAR!)
             int xrayModules = BuildT14XrayInteriorModules();
 
+            if (ActivePlayerT14 == this)
+            {
+                ActivePlayerT14 = null;
+                UnitBoundsCache.Clear();
+            }
             if (_armorRigRoot != null) _armorRigRoot.layer = donorArmorLayer;
             if (_armorHullHolder != null) _armorHullHolder.gameObject.layer = donorArmorLayer;
             if (_armorTurretHolder != null) _armorTurretHolder.gameObject.layer = donorArmorLayer;
@@ -4242,22 +4553,15 @@ namespace T14ArmataMod
                     retiredDonorXray++;
                 }
 
-                // 2. Hide ALL donor visible ammo rounds & charge slots inside crew capsule / carousel (keeping logical AmmoRack working!)
+                // 2. Hide ALL donor visible ammo round meshes inside crew capsule / carousel while KEEPING rk.UseVisibleRounds intact!
+                //    (Setting UseVisibleRounds=false broke GHPC's LoadoutManager restock space check & AddClipToAnySlot!)
                 GHPC.Weapons.AmmoRack[] racks = root.GetComponentsInChildren<GHPC.Weapons.AmmoRack>(true);
                 for (int i = 0; i < racks.Length; i++)
                 {
                     GHPC.Weapons.AmmoRack rk = racks[i];
                     if (rk == null || rk.gameObject.name == "T14_Kord_RWS_Rack") continue;
-                    rk.UseVisibleRounds = false;
-                    Renderer[] rrs = rk.GetComponentsInChildren<Renderer>(true);
-                    for (int ri = 0; ri < rrs.Length; ri++)
-                    {
-                        if (rrs[ri] == null) continue;
-                        rrs[ri].enabled = false;
-                        if (_hiddenDonorIds.Add(rrs[ri].GetInstanceID())) _hiddenDonorRenderers.Add(rrs[ri]);
-                    }
-                    HideAmmoSlotList(rk, AmmoRackVisualSlotsField);
-                    HideAmmoSlotList(rk, AmmoRackChargeSlotsField);
+                    HookRackHideCallback(rk);
+                    HideRackRenderersOnly(rk);
                 }
 
                 // 3. Catch stray non-AarVisual donor interior meshes (seats, monitors, screens, autoloader ring, ammo/charges)
@@ -4764,7 +5068,7 @@ namespace T14ArmataMod
                     {
                         if (_clipVacuum == null)
                         {
-                            _clipVacuum = CloneAndUpgradeClip(c, "3BM69 Vacuum-1 APFSDS",
+                            _clipVacuum = CloneAndUpgradeClip(c, "3BM70 Vacuum-2 APFSDS",
                                 T14Config.ApfsdsPenMm.Value, T14Config.ApfsdsVelocity.Value, 5.4f, -1f, false);
                         }
                         replacement = _clipVacuum;
@@ -4791,8 +5095,26 @@ namespace T14ArmataMod
                     {
                         if (_clipAtgm == null)
                         {
-                            _clipAtgm = CloneAndUpgradeClip(c, "3UBK21 Sprinter ATGM",
-                                900f, 420f, -1f, -1f, true);
+                            // Javelin-like 150 m/s top-attack cruise + 16 rad/s turn rate + zero wobble/spiral = tight 9.4m turn radius (zero orbiting!)
+                            _clipAtgm = CloneAndUpgradeClip(c, "3UBK25 Sokol-V ATGM",
+                                900f, 150f, -1f, -1f, true);
+                            if (_clipAtgm != null && _clipAtgm.ClipType != null &&
+                                _clipAtgm.ClipType.MinimalPattern != null && _clipAtgm.ClipType.MinimalPattern.Length > 0 &&
+                                _clipAtgm.ClipType.MinimalPattern[0] != null && _clipAtgm.ClipType.MinimalPattern[0].AmmoType != null)
+                            {
+                                AmmoType at = _clipAtgm.ClipType.MinimalPattern[0].AmmoType;
+                                at.TurnSpeed = 16.0f;
+                                at.NoisePowerX = 0f;
+                                at.NoisePowerY = 0f;
+                                at.SpiralPower = 0f;
+                                at.SpiralAngularRate = 0f;
+                                at.GuidanceLeadDistance = 0f;
+                                at.LockoutForcedElevation = 0f;
+                                at.GuidanceLockoutTime = 0.04f;
+                                at.ImpactFuseTime = 0f;
+                                at.RangedFuseTime = 0f;
+                                at.MaximumRange = Mathf.Max(at.MaximumRange, 5000f);
+                            }
                         }
                         replacement = _clipAtgm;
                     }
@@ -4832,6 +5154,21 @@ namespace T14ArmataMod
 
                 try { lm.SpawnCurrentLoadout(true); } catch { }
                 SyncMainFeedAndRacksToUpgradedAmmo();
+                GHPC.Weapons.AmmoRack[] allRacksAfter = GetComponentsInChildren<GHPC.Weapons.AmmoRack>(true);
+                StringBuilder rlog = new StringBuilder();
+                for (int r = 0; r < allRacksAfter.Length; r++)
+                {
+                    GHPC.Weapons.AmmoRack rk = allRacksAfter[r];
+                    if (rk == null || rk.gameObject.name == "T14_Kord_RWS_Rack") continue;
+                    HookRackHideCallback(rk);
+                    HideRackRenderersOnly(rk);
+                    int vs = (rk.VisualSlots != null) ? rk.VisualSlots.Count : -1;
+                    int sc = (rk.StoredClips != null) ? rk.StoredClips.Count : -1;
+                    if (rlog.Length > 0) rlog.Append(", ");
+                    rlog.Append(rk.Name + "(vis=" + rk.UseVisibleRounds + ",slots=" + vs + ",stored=" + sc + ")");
+                }
+                MelonLogger.Msg("[T14Armata][Ammo] Upgraded 3BM70 Vacuum-2 (" + T14Config.ApfsdsPenMm.Value.ToString("F0") + "mm pen @ " +
+                    T14Config.ApfsdsVelocity.Value.ToString("F0") + " m/s). Racks: [" + rlog.ToString() + "]");
             }
 
             if (MainWeapon.Feed != null)
@@ -5080,6 +5417,19 @@ namespace T14ArmataMod
                     if (asv != null)
                     {
                         asv.AmmoScriptable = newCodex;
+                        if (asv.ChargeVisual != null)
+                        {
+                            Renderer[] crs = asv.ChargeVisual.GetComponentsInChildren<Renderer>(true);
+                            for (int cr = 0; cr < crs.Length; cr++)
+                            {
+                                if (crs[cr] != null) crs[cr].enabled = false;
+                            }
+                        }
+                    }
+                    Renderer[] vrs = vis.GetComponentsInChildren<Renderer>(true);
+                    for (int vr = 0; vr < vrs.Length; vr++)
+                    {
+                        if (vrs[vr] != null) vrs[vr].enabled = false;
                     }
                     copy.VisualModel = vis;
                 }
@@ -5397,6 +5747,29 @@ namespace T14ArmataMod
             // Always remove donor coaxial MG & relocate Commander pop-up hatch camera onto the hull's far-right hatch!
             RemoveCoaxWeapon();
             RelocateCommanderHatchCamera();
+
+            // Align 3UBK25 Sokol-V ATGM guidance beam proxy strictly to active gunner sight crosshair (zero parallax/offset!)
+            if (MainWeapon != null && MainWeapon.GuidanceUnit != null)
+            {
+                if (_atgmAimProxy == null)
+                {
+                    GameObject proxyGo = new GameObject("T14_AtgmAimProxy");
+                    Transform pParent = (GunnerDaySlot != null) ? GunnerDaySlot.transform : TurretAnchor;
+                    if (pParent != null) proxyGo.transform.SetParent(pParent, false);
+                    proxyGo.transform.localPosition = Vector3.zero;
+                    proxyGo.transform.localRotation = Quaternion.identity;
+                    _atgmAimProxy = proxyGo.transform;
+                }
+                MainWeapon.GuidanceUnit.AimElement = _atgmAimProxy;
+                MainWeapon.GuidanceUnit.ResetAimOnLaunch = false;
+                MainWeapon.FireWhileGuidingMissile = true;
+                if (!_hookedMainFired)
+                {
+                    _hookedMainFired = true;
+                    MainWeapon.Fired += OnMainWeaponFired;
+                }
+                MelonLogger.Msg("[T14Armata][ATGM] Aligned 3UBK25 Sokol-V AimElement to crosshair + enabled IR Top-Attack FnF ('J' toggle).");
+            }
 
             // Disable donor TPN-3 shutter cover if present
             Transform[] allTr = GetComponentsInChildren<Transform>(true);
@@ -6481,6 +6854,10 @@ namespace T14ArmataMod
 
         public static bool LiveRoundDoUpdatePrefix(LiveRound __instance, float dt)
         {
+            if (__instance != null && T14IrTopAttackGuidance.HasActiveMissiles)
+            {
+                T14IrTopAttackGuidance.Tick(__instance, dt);
+            }
             if (ActiveSystems.Count == 0 || __instance == null) return true;
             if (__instance.IsSpall || __instance.IsDestroyed) return true;
             if (HandledRoundIds.Contains(__instance.ID)) return false;
@@ -7036,6 +7413,19 @@ namespace T14ArmataMod
                 GUI.Label(pr, string.Format("RWS 12.7mm KORD [3P AIM]  {0}/{1}  |  V: MAIN", Controller.RwsAmmoRemaining, Controller.RwsAmmoMax), _hudTextStyle);
             }
 
+            // 1C. Highlight enemy vehicles & infantry actively aiming at your T-14 (on-screen boxes + off-screen directional chevrons!)
+            if (T14Config.ShowThreatHighlight.Value && Controller != null && Controller.ActiveThreats.Count > 0)
+            {
+                bool isThermalNow = (activeSlot != null && !activeSlot.IsExterior && activeSlot.VisionType == NightVisionType.Thermal);
+                DrawAimingThreatHighlights(isThermalNow);
+            }
+
+            // 1D. Javelin-style IR Top-Attack ATGM lock box & mode badge (Day + Thermal gunner sights!)
+            if (T14Config.TopAttackAtgmEnabled.Value && Controller != null && Controller.IsAtgmSelected && activeSlot != null && !activeSlot.IsExterior)
+            {
+                DrawTopAttackAtgmOverlay();
+            }
+
             // 2. Afghanit APS Charge Badge
             if (T14Config.ShowApsHud.Value && MaxCharges > 0)
             {
@@ -7068,6 +7458,459 @@ namespace T14ArmataMod
             }
 
             GUI.color = oldColor;
+        }
+
+        private void DrawAimingThreatHighlights(bool isThermalNow)
+        {
+            float sw = Screen.width;
+            float sh = Screen.height;
+            float s = Mathf.Clamp(sh / 1080f, 0.70f, 1.50f);
+            float pulse = 0.72f + 0.28f * Mathf.Sin(Time.unscaledTime * 8.0f);
+            Color ol = new Color(0.02f, 0.02f, 0.03f, 0.94f);
+
+            int atgmCount = 0;
+            int total = Controller.ActiveThreats.Count;
+            for (int i = 0; i < total; i++)
+            {
+                T14ArmataController.ThreatEntry te = Controller.ActiveThreats[i];
+                if (te.IsGuidingAtgm) atgmCount++;
+
+                Color baseCol;
+                string tagPrefix;
+                if (te.IsGuidingAtgm)
+                {
+                    baseCol = new Color(1.0f, 0.16f, 0.16f, pulse);
+                    tagPrefix = "ATGM!";
+                }
+                else if (te.IsInfantry)
+                {
+                    baseCol = new Color(1.0f, 0.78f, 0.15f, pulse);
+                    tagPrefix = te.IsLocked ? "INF LOCK" : "INF AIM";
+                }
+                else
+                {
+                    baseCol = te.IsLocked
+                        ? new Color(1.0f, 0.26f, 0.20f, pulse)
+                        : new Color(1.0f, 0.56f, 0.16f, pulse);
+                    tagPrefix = te.IsLocked ? "AIM LOCK" : "AIM";
+                }
+
+                if (te.IsOnScreen)
+                {
+                    Rect tr = te.ScreenRect;
+                    float pad = te.IsInfantry ? 6f : 3f;
+                    tr = new Rect(tr.x - pad, tr.y - pad, Mathf.Max(20f, tr.width + pad * 2f), Mathf.Max(20f, tr.height + pad * 2f));
+                    float arm = Mathf.Clamp(Mathf.Min(tr.width, tr.height) * 0.30f, 7f * s, 22f * s);
+                    float bt = Mathf.Max(2f, Mathf.Round(2.2f * s));
+
+                    // Crisp 4-corner pulsing brackets
+                    DrawOutlinedRect(tr.x, tr.y, arm, bt, baseCol, ol);
+                    DrawOutlinedRect(tr.x, tr.y, bt, arm, baseCol, ol);
+                    DrawOutlinedRect(tr.xMax - arm, tr.y, arm, bt, baseCol, ol);
+                    DrawOutlinedRect(tr.xMax - bt, tr.y, bt, arm, baseCol, ol);
+                    DrawOutlinedRect(tr.x, tr.yMax - bt, arm, bt, baseCol, ol);
+                    DrawOutlinedRect(tr.x, tr.yMax - arm, bt, arm, baseCol, ol);
+                    DrawOutlinedRect(tr.xMax - arm, tr.yMax - bt, arm, bt, baseCol, ol);
+                    DrawOutlinedRect(tr.xMax - bt, tr.yMax - arm, bt, arm, baseCol, ol);
+
+                    string lbl = string.Format("{0} {1:F0}m", tagPrefix, te.DistM);
+                    DrawOutlinedLabel(new Rect(tr.center.x - 100f, tr.y - 22f * s, 200f, 20f * s), lbl, _tvdHintStyle, baseCol, ol);
+                }
+                else
+                {
+                    // Off-screen directional edge marker so flank/rear threats are immediately obvious
+                    float rad = te.RelBearingDeg * Mathf.Deg2Rad;
+                    float dirX = Mathf.Sin(rad);
+                    float dirY = -Mathf.Cos(rad);
+                    float halfW = sw * 0.5f - 64f * s;
+                    float halfH = sh * 0.5f - 78f * s;
+                    float scaleEdge = Mathf.Min(
+                        Mathf.Abs(dirX) > 0.001f ? halfW / Mathf.Abs(dirX) : 9999f,
+                        Mathf.Abs(dirY) > 0.001f ? halfH / Mathf.Abs(dirY) : 9999f);
+                    float ex = sw * 0.5f + dirX * scaleEdge;
+                    float ey = sh * 0.5f + dirY * scaleEdge;
+
+                    string arrow = (Mathf.Abs(te.RelBearingDeg) > 135f) ? "▼" : (te.RelBearingDeg < 0f ? "◄" : "►");
+                    string offLbl = string.Format("{0} {1} {2:F0}m", arrow, tagPrefix, te.DistM);
+                    DrawOutlinedLabel(new Rect(ex - 70f, ey - 12f * s, 140f, 24f * s), offLbl, _tvdHintStyle, baseCol, ol);
+                }
+            }
+
+            // Compact top-center threat summary pill (placed below TVD status chips in thermal mode!)
+            float warnY = isThermalNow ? (76f * s) : (52f * s);
+            string summary = (atgmCount > 0)
+                ? string.Format("WARNING: {0} AIMING  ({1} ATGM!)", total, atgmCount)
+                : string.Format("WARNING: {0} UNIT AIMING AT YOU", total);
+            Color sumCol = (atgmCount > 0) ? new Color(1.0f, 0.20f, 0.20f, pulse) : new Color(1.0f, 0.65f, 0.16f, 0.96f);
+            DrawOutlinedLabel(new Rect(sw * 0.5f - 220f, warnY, 440f, 22f * s), summary, _tvdMonoStyle, sumCol, ol);
+        }
+
+        private void DrawTopAttackAtgmOverlay()
+        {
+            float sw = Screen.width;
+            float sh = Screen.height;
+            float s = Mathf.Clamp(sh / 1080f, 0.70f, 1.50f);
+            Color ol = new Color(0.02f, 0.02f, 0.03f, 0.94f);
+
+            bool fnf = Controller.TopAttackModeEnabled;
+            bool hasLock = fnf && Controller.TopAttackLockCandidate != null;
+
+            if (hasLock && Controller.HasTopAttackLockRect)
+            {
+                Rect tr = Controller.TopAttackLockRect;
+                float pad = 5f;
+                tr = new Rect(tr.x - pad, tr.y - pad, Mathf.Max(26f, tr.width + pad * 2f), Mathf.Max(22f, tr.height + pad * 2f));
+                Color lockCol = new Color(0.20f, 1.0f, 0.85f, 0.96f);
+                float arm = Mathf.Clamp(Mathf.Min(tr.width, tr.height) * 0.34f, 8f * s, 26f * s);
+                float bt = Mathf.Max(2f, Mathf.Round(2.0f * s));
+                DrawOutlinedRect(tr.x, tr.y, arm, bt, lockCol, ol);
+                DrawOutlinedRect(tr.x, tr.y, bt, arm, lockCol, ol);
+                DrawOutlinedRect(tr.xMax - arm, tr.y, arm, bt, lockCol, ol);
+                DrawOutlinedRect(tr.xMax - bt, tr.y, bt, arm, lockCol, ol);
+                DrawOutlinedRect(tr.x, tr.yMax - bt, arm, bt, lockCol, ol);
+                DrawOutlinedRect(tr.x, tr.yMax - arm, bt, arm, lockCol, ol);
+                DrawOutlinedRect(tr.xMax - arm, tr.yMax - bt, arm, bt, lockCol, ol);
+                DrawOutlinedRect(tr.xMax - bt, tr.yMax - arm, bt, arm, lockCol, ol);
+
+                string tag = string.Format("[IR TOP-ATK LOCK] {0:F0}m", Controller.TopAttackLockDistM);
+                DrawOutlinedLabel(new Rect(tr.center.x - 130f, tr.yMax + 4f * s, 260f, 20f * s), tag, _tvdHintStyle, lockCol, ol);
+            }
+
+            string badge;
+            Color bCol;
+            if (!fnf)
+            {
+                badge = "ATGM: DIRECT SACLOS  [J: IR TOP-ATK]";
+                bCol = new Color(0.92f, 0.94f, 0.96f, 0.95f);
+            }
+            else if (hasLock)
+            {
+                badge = string.Format("ATGM: IR TOP-ATK LOCKED ({0:F0}m)  [J: SACLOS]", Controller.TopAttackLockDistM);
+                bCol = new Color(0.20f, 1.0f, 0.85f, 0.98f);
+            }
+            else
+            {
+                badge = "ATGM: IR TOP-ATK (POINT/AUTO)  [J: SACLOS]";
+                bCol = new Color(1.0f, 0.85f, 0.25f, 0.96f);
+            }
+            DrawOutlinedLabel(new Rect(sw * 0.5f - 230f, sh - 102f * s, 460f, 22f * s), badge, _tvdHintStyle, bCol, ol);
+        }
+    }
+
+    internal static class T14IrTopAttackGuidance
+    {
+        private class TrackState
+        {
+            public LiveRound Round;
+            public Unit Shooter;
+            public Unit TargetUnit;
+            public Vector3 FallbackPoint;
+            public Vector3 LastTargetPos;
+            public Vector3 SmoothedVel;
+            public Vector3 LaunchPos;
+            public float LaunchTime;
+            public float CruiseAlt;
+            public float LastDiveDist;
+            public int Stage; // 0 = climb, 1 = cruise, 2 = terminal top-attack dive
+            public bool HasLastPos;
+        }
+
+        private static readonly Dictionary<int, TrackState> Tracks = new Dictionary<int, TrackState>();
+        private static readonly FieldInfo RoundRangedFuseActiveField = AccessTools.Field(typeof(LiveRound), "_rangedFuseActive");
+        private static readonly FieldInfo RoundRangedFuseCountdownField = AccessTools.Field(typeof(LiveRound), "_rangedFuseCountdown");
+        private static readonly FieldInfo RoundMaxTravelTimeField = AccessTools.Field(typeof(LiveRound), "_maxTravelTime");
+        private static readonly FieldInfo RoundLayerMaskField = AccessTools.Field(typeof(LiveRound), "_layerMask");
+        private static readonly FieldInfo RoundDetonatedField = AccessTools.Field(typeof(LiveRound), "_detonated");
+        private static readonly FieldInfo RoundJetActiveField = AccessTools.Field(typeof(LiveRound), "_jetActive");
+        public static bool HasActiveMissiles { get { return Tracks.Count > 0; } }
+
+        public static void Register(LiveRound round, Unit shooter, Unit targetUnit, Vector3 fallbackPoint)
+        {
+            if (round == null) return;
+            PruneStale();
+
+            Vector3 lPos = round.transform.position;
+            Vector3 tgtPos = (targetUnit != null && !targetUnit.Destroyed) ? GetRoofAimPoint(targetUnit) : fallbackPoint;
+            float launchDist = Vector3.Distance(lPos, tgtPos);
+            float cruiseHeight = Mathf.Clamp(launchDist * 0.055f, 18f, 58f);
+
+            TrackState st = new TrackState();
+            st.Round = round;
+            st.Shooter = shooter;
+            st.TargetUnit = targetUnit;
+            st.FallbackPoint = fallbackPoint;
+            st.LastTargetPos = tgtPos;
+            st.HasLastPos = true;
+            st.LaunchPos = lPos;
+            st.LaunchTime = Time.time;
+            st.CruiseAlt = tgtPos.y + cruiseHeight;
+            st.LastDiveDist = 1e9f;
+            st.Stage = (launchDist < 70f) ? 2 : 0;
+            Tracks[round.ID] = st;
+
+            if (round.Info != null)
+            {
+                if (round.Info.TurnSpeed < 16.0f) round.Info.TurnSpeed = 16.0f;
+                round.Info.NoisePowerX = 0f;
+                round.Info.NoisePowerY = 0f;
+                round.Info.SpiralPower = 0f;
+                round.Info.SpiralAngularRate = 0f;
+                round.Info.ImpactFuseTime = 0f;
+                round.Info.RangedFuseTime = 0f;
+                round.Info.MaximumRange = Mathf.Max(round.Info.MaximumRange, 5000f);
+            }
+            if (RoundRangedFuseActiveField != null) RoundRangedFuseActiveField.SetValue(round, false);
+            if (RoundRangedFuseCountdownField != null) RoundRangedFuseCountdownField.SetValue(round, 45f);
+            if (RoundMaxTravelTimeField != null) RoundMaxTravelTimeField.SetValue(round, 45f);
+            round.CurrentSpeed = Mathf.Min(round.CurrentSpeed, 150f);
+            round.MaxSpeed = Mathf.Min(round.MaxSpeed, 150f);
+            MelonLogger.Msg(string.Format(
+                "[T14Armata][IR-ATGM] FnF launched! target='{0}' dist={1:F0}m cruise={2:F0}m stage={3} spd={4:F0}m/s",
+                targetUnit != null ? targetUnit.FriendlyName : "POINT", launchDist, cruiseHeight, st.Stage, round.CurrentSpeed));
+        }
+
+        public static void Tick(LiveRound round, float dt)
+        {
+            TrackState st;
+            if (!Tracks.TryGetValue(round.ID, out st)) return;
+            if (round.IsDestroyed || round.IsSpall || Time.time - st.LaunchTime > 45f ||
+                (RoundDetonatedField != null && (bool)RoundDetonatedField.GetValue(round)) ||
+                (RoundJetActiveField != null && (bool)RoundJetActiveField.GetValue(round)))
+            {
+                Tracks.Remove(round.ID);
+                return;
+            }
+
+            if (RoundRangedFuseActiveField != null) RoundRangedFuseActiveField.SetValue(round, false);
+            if (RoundMaxTravelTimeField != null) RoundMaxTravelTimeField.SetValue(round, 45f);
+            round.Guided = true;
+            round.UseGravity = false;
+            round.SkipGuidanceLockout = true;
+
+            Vector3 rPos = round.transform.position;
+            Vector3 tgtTop = st.FallbackPoint;
+            float distNow = Vector3.Distance(rPos, tgtTop);
+            if (st.TargetUnit != null && !st.TargetUnit.Destroyed && st.TargetUnit.gameObject.activeInHierarchy)
+            {
+                Vector3 curTop = GetRoofAimPoint(st.TargetUnit);
+                if (st.HasLastPos && dt > 0.0005f)
+                {
+                    Vector3 iv = (curTop - st.LastTargetPos) / dt;
+                    if (iv.magnitude < 45f)
+                    {
+                        st.SmoothedVel = Vector3.Lerp(st.SmoothedVel, iv, Mathf.Clamp01(dt * 4.5f));
+                    }
+                }
+                st.LastTargetPos = curTop;
+                st.HasLastPos = true;
+                distNow = Vector3.Distance(rPos, curTop);
+                if (distNow > 60f)
+                {
+                    float spd = Mathf.Max(100f, round.CurrentSpeed);
+                    float tof = Mathf.Clamp((distNow - 60f) / spd, 0f, 3.0f);
+                    tgtTop = curTop + st.SmoothedVel * tof;
+                }
+                else
+                {
+                    // Final 60m: pure direct roof-center lock (zero lead jitter!)
+                    tgtTop = curTop;
+                }
+            }
+
+            Vector3 toTgt = tgtTop - rPos;
+            Vector3 horizVec = new Vector3(toTgt.x, 0f, toTgt.z);
+            float horizDist = horizVec.magnitude;
+            Vector3 horizDir = (horizDist > 0.5f) ? (horizVec / horizDist) : round.transform.forward;
+            float altAboveTgt = rPos.y - tgtTop.y;
+            float elapsed = Time.time - st.LaunchTime;
+
+            // Keep missile clearing barrel cleanly for first 0.06s
+            if (elapsed < 0.06f)
+            {
+                round.GoalVector = (horizDir + Vector3.up * 0.25f).normalized;
+                return;
+            }
+
+            // Continuous C1-smooth aerospace top-attack profile (ZERO sharp V-kinks!):
+            //   1. Smooth climb:  sin(q * pi/2)  -> levels off tangentially at 0 deg
+            //   2. Level cruise:  holds cruiseAlt cleanly above trees/hills/berms
+            //   3. Smooth plunge: cos(p * pi/2)  -> curves gracefully into ~29 deg top-attack roof hit!
+            Vector3 totalHorizVec = new Vector3(tgtTop.x - st.LaunchPos.x, 0f, tgtTop.z - st.LaunchPos.z);
+            float totalHorizDist = Mathf.Max(60f, totalHorizVec.magnitude);
+            float apexH = Mathf.Max(14f, st.CruiseAlt - tgtTop.y);
+            float climbSpan = Mathf.Min(totalHorizDist * 0.42f, Mathf.Clamp(apexH * 3.8f, 70f, 220f));
+            float diveSpan = Mathf.Min(totalHorizDist * 0.48f, Mathf.Clamp(apexH * 2.85f, 65f, 175f));
+            float horizFromLaunch = Mathf.Clamp(totalHorizDist - horizDist, 0f, totalHorizDist);
+
+            if (st.Stage == 0 && horizFromLaunch >= climbSpan * 0.90f)
+            {
+                st.Stage = 1;
+            }
+            if (st.Stage < 2 && horizDist <= diveSpan)
+            {
+                st.Stage = 2;
+                st.LastDiveDist = distNow;
+                MelonLogger.Msg(string.Format("[T14Armata][IR-ATGM] Smooth dive start! horiz={0:F1}m alt={1:F1}m span={2:F0}m", horizDist, altAboveTgt, diveSpan));
+            }
+
+            // Carrot lookahead point slightly ahead along the smooth analytical curve
+            float lookAhead = Mathf.Clamp(horizDist * 0.22f, 12f, 45f);
+            float nextHorizDist = Mathf.Max(0f, horizDist - lookAhead);
+            float nextFromLaunch = Mathf.Clamp(totalHorizDist - nextHorizDist, 0f, totalHorizDist);
+            float desiredY;
+            if (nextFromLaunch < climbSpan)
+            {
+                float q = Mathf.Clamp01(nextFromLaunch / Mathf.Max(1f, climbSpan));
+                desiredY = Mathf.Lerp(st.LaunchPos.y, st.CruiseAlt, Mathf.Sin(q * Mathf.PI * 0.5f));
+            }
+            else if (nextHorizDist > diveSpan)
+            {
+                desiredY = st.CruiseAlt;
+            }
+            else
+            {
+                float p = Mathf.Clamp01(1f - (nextHorizDist / Mathf.Max(1f, diveSpan)));
+                desiredY = tgtTop.y + apexH * Mathf.Cos(p * Mathf.PI * 0.5f);
+            }
+
+            Vector3 carrotXZ = rPos + horizDir * Mathf.Min(lookAhead, horizDist);
+            Vector3 carrotPos = new Vector3(carrotXZ.x, desiredY, carrotXZ.z);
+            Vector3 goalDir = (nextHorizDist <= 0.5f || distNow < 28f) ? toTgt.normalized : (carrotPos - rPos).normalized;
+
+            round.GoalVector = goalDir;
+            round.TurnSpeed = 16.0f;
+
+            // Terminal outer-armor-surface handoff (NEVER teleport inside hull armor!).
+            // Raycasts along strikeDir with LiveRound's own layer mask to find the outermost armor collider,
+            // aligns the missile strictly OUTSIDE the skin, and lets DoUpdateImpl detonate HEAT externally
+            // so the shaped-charge jet fires cleanly into the fighting compartment.
+            if (st.Stage == 2 && toTgt.sqrMagnitude > 0.09f)
+            {
+                float stepLen = Mathf.Max(round.CurrentSpeed, 150f) * Mathf.Clamp(dt, 0.016f, 0.1f);
+                Vector3 strikeDir = toTgt.normalized;
+
+                if (st.TargetUnit != null && !st.TargetUnit.Destroyed && distNow <= Mathf.Max(16f, stepLen * 3.0f))
+                {
+                    int mask = Physics.DefaultRaycastLayers;
+                    if (RoundLayerMaskField != null)
+                    {
+                        object mv = RoundLayerMaskField.GetValue(round);
+                        if (mv is int && (int)mv != 0) mask = (int)mv;
+                    }
+                    else if (ConstantsAndInfoManager.Instance != null)
+                    {
+                        mask = ConstantsAndInfoManager.Instance.LiveRoundLayerMask;
+                    }
+
+                    // Start behind rPos only if already close, guaranteeing we detect the outermost surface even if grazed inside
+                    float backOffset = (distNow < 5.5f) ? 3.5f : 0f;
+                    Vector3 rayStart = rPos - strikeDir * backOffset;
+                    float rayLen = distNow + backOffset + 3.0f;
+                    RaycastHit[] hits = Physics.RaycastAll(rayStart, strikeDir, rayLen, mask, QueryTriggerInteraction.Ignore);
+
+                    bool foundSurface = false;
+                    float bestDist = float.MaxValue;
+                    RaycastHit bestHit = default(RaycastHit);
+                    for (int hi = 0; hi < hits.Length; hi++)
+                    {
+                        Collider col = hits[hi].collider;
+                        if (col == null || col.isTrigger) continue;
+                        Unit hu = CodeUtils.GetParentUnitFollowAware(col.transform);
+                        if (hu != st.TargetUnit || hu == st.Shooter) continue;
+                        if (hits[hi].distance < bestDist)
+                        {
+                            bestDist = hits[hi].distance;
+                            bestHit = hits[hi];
+                            foundSurface = true;
+                        }
+                    }
+
+                    if (foundSurface)
+                    {
+                        float surfaceDist = Vector3.Dot(bestHit.point - rPos, strikeDir);
+                        if (surfaceDist <= stepLen * 1.15f)
+                        {
+                            round.GoalVector = strikeDir;
+                            round.transform.rotation = Quaternion.LookRotation(strikeDir);
+                            if (surfaceDist < 0.35f)
+                            {
+                                // Pull strictly outside outer armor plate so HEAT detonates externally, never inside the hull
+                                round.transform.position = bestHit.point - strikeDir * 0.85f;
+                            }
+                            MelonLogger.Msg(string.Format(
+                                "[T14Armata][IR-ATGM] Outer armor align: col='{0}' surfDist={1:F2}m step={2:F2}m pulledOut={3}",
+                                bestHit.collider != null ? bestHit.collider.name : "null",
+                                surfaceDist, stepLen, surfaceDist < 0.35f));
+                            Tracks.Remove(round.ID);
+                            return;
+                        }
+                        // Still outside the outer skin by >1 frame: lock nose straight along strikeDir without teleporting
+                        round.GoalVector = strikeDir;
+                        round.transform.rotation = Quaternion.RotateTowards(
+                            round.transform.rotation, Quaternion.LookRotation(strikeDir), 260f * Mathf.Max(dt, 0.016f));
+                        if (distNow < st.LastDiveDist) st.LastDiveDist = distNow;
+                        return;
+                    }
+                }
+                else if (st.TargetUnit == null && distNow <= Mathf.Max(3.5f, stepLen * 1.15f))
+                {
+                    round.GoalVector = strikeDir;
+                    round.transform.rotation = Quaternion.LookRotation(strikeDir);
+                    Tracks.Remove(round.ID);
+                    return;
+                }
+
+                // Never flip 180° backwards / Yo-Yo if missile grazes past target without collider hit
+                if (distNow < 5.5f && Vector3.Dot(strikeDir, round.transform.forward) < 0.1f)
+                {
+                    Tracks.Remove(round.ID);
+                    return;
+                }
+                if (distNow > st.LastDiveDist + 2.5f && st.LastDiveDist < 12f)
+                {
+                    Tracks.Remove(round.ID);
+                    try { round.Detonate(); } catch { }
+                    return;
+                }
+                if (distNow < st.LastDiveDist) st.LastDiveDist = distNow;
+
+                // Smooth curved nose turn during dive (no sharp kink/snap!) ramping up only near final 35m
+                float diveTurnDeg = (distNow < 35f) ? 240f : 90f;
+                round.transform.rotation = Quaternion.RotateTowards(
+                    round.transform.rotation, Quaternion.LookRotation(goalDir), diveTurnDeg * Mathf.Max(dt, 0.016f));
+            }
+            else if (toTgt.sqrMagnitude > 0.25f)
+            {
+                round.transform.rotation = Quaternion.RotateTowards(
+                    round.transform.rotation, Quaternion.LookRotation(goalDir), 75f * Mathf.Max(dt, 0.016f));
+            }
+        }
+
+        private static Vector3 GetRoofAimPoint(Unit u)
+        {
+            Bounds b;
+            if (T14ArmataController.TryGetUnitWorldBounds(u, out b))
+            {
+                // Solid hull/turret center clamped strictly inside real armor height (ignores tall antennas/empty air above deck!)
+                float baseY = u.transform.position.y;
+                float clampedY = baseY + Mathf.Clamp(b.center.y - baseY, 0.85f, 1.45f);
+                return new Vector3(b.center.x, clampedY, b.center.z);
+            }
+            return u.transform.position + Vector3.up * 1.15f;
+        }
+
+        private static void PruneStale()
+        {
+            if (Tracks.Count < 8) return;
+            List<int> rem = new List<int>();
+            foreach (KeyValuePair<int, TrackState> kv in Tracks)
+            {
+                if (kv.Value == null || kv.Value.Round == null || kv.Value.Round.IsDestroyed || Time.time - kv.Value.LaunchTime > 45f)
+                {
+                    rem.Add(kv.Key);
+                }
+            }
+            for (int i = 0; i < rem.Count; i++) Tracks.Remove(rem[i]);
         }
     }
 }
