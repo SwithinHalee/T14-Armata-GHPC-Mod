@@ -3,12 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>T-14 Armata 3D Inspector — GHPC Mod (External &amp; Internal)</title>
-  <meta name="description" content="Interactive Three.js 3D armor and X-ray interior inspector for the T-14 Armata MelonLoader mod in Gunner, HEAT, PC! (GHPC)." />
-  <meta name="keywords" content="T-14 Armata, GHPC, Gunner HEAT PC, MelonLoader, tank mod, 3D armor inspector, X-ray interior, Afghanit APS" />
-  <meta property="og:title" content="T-14 Armata 3D Inspector — GHPC Mod" />
-  <meta property="og:description" content="Inspect the T-14 Armata external mesh, Malachit ERA plates, Afghanit APS, and internal crew capsule layout used in the GHPC MelonLoader mod." />
-  <meta property="og:type" content="website" />
+  <title>T-14 Armata 3D Inspector (External &amp; Internal)</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -19,7 +14,7 @@
       <header class="hud-titlebar">
         <div class="title-block">
           <h1>T-14 Armata</h1>
-          <p class="subtitle">Live 3D Inspector dari aset <code>T14Armata.cs v1.7.3</code></p>
+          <p class="subtitle">Live 3D Inspector dari aset <code>T14Armata.cs v1.9.14</code></p>
         </div>
         <div class="title-actions">
           <div class="mode-group" role="group" aria-label="Exterior shell mode">
@@ -27,6 +22,9 @@
             <button type="button" class="btn-seg is-active" data-shell-mode="ghost">X-Ray Ghost</button>
             <button type="button" class="btn-seg" data-shell-mode="hidden">Hidden</button>
           </div>
+          <a href="./sokol.html" class="btn-util" style="text-decoration:none;display:inline-flex;align-items:center;">
+            Sokol-V Curve
+          </a>
           <button type="button" id="togglePanelBtn" class="btn-util" aria-expanded="true" aria-controls="inspectorPanel">
             Panel
           </button>
@@ -99,19 +97,19 @@
               <input type="checkbox" id="chkXray" checked />
               <span class="swatch" style="background:#26d9f2"></span>
               <span class="layer-label">Interior X-Ray</span>
-              <span class="layer-meta" id="metaXrayCount">34</span>
+              <span class="layer-meta" id="metaXrayCount">73</span>
             </label>
             <label class="layer-item">
               <input type="checkbox" id="chkCrew" checked />
               <span class="swatch" style="background:#4da6ff"></span>
-              <span class="layer-label">Kapsul Kru (v1.5.4)</span>
+              <span class="layer-label">Kapsul Kru (v1.9.12)</span>
               <span class="layer-meta">3</span>
             </label>
             <label class="layer-item">
               <input type="checkbox" id="chkArmor" />
               <span class="swatch" style="background:#f59e0b"></span>
               <span class="layer-label">Pelat Armor &amp; Malachit ERA</span>
-              <span class="layer-meta" id="metaArmorCount">83</span>
+              <span class="layer-meta" id="metaArmorCount">92</span>
             </label>
             <label class="layer-item">
               <input type="checkbox" id="chkWeapons" checked />
@@ -193,14 +191,14 @@
             <li><span class="swatch" style="background:#f26b1f"></span>Mesin A-85-3A X-12 &amp; Radiator</li>
             <li><span class="swatch" style="background:#29eb6b"></span>Afghanit APS (10 tabung, 4 radar)</li>
             <li><span class="swatch" style="background:#2ed9f2"></span>Digital FCS / Irbis-K / CITV</li>
-            <li><span class="swatch" style="background:#4da6ff"></span>Kapsul kru <code>v1.5.4</code> (sejajar &amp; maju)</li>
+            <li><span class="swatch" style="background:#4da6ff"></span>Kapsul kru <code>v1.9.12</code> (0.85x, kepala rata 1.22m)</li>
             <li><span class="swatch" style="background:#5eead4"></span>3 Peluncur Asap (48 granat: 2&times;12 pod + 1&times;24 atap kiri)</li>
             <li><span class="swatch" style="background:#f59e0b"></span>Malachit ERA (Composite = biru baja)</li>
           </ul>
           <p class="source-note">
-            Koordinat di-render langsung dari <code>T14Armata.cs v1.7.3</code> dan mesh
-            <code>hull/turret/gun.t14mesh</code>. Model 3D Kord 12.7mm yaw+pitch pada trunnion #6,
-            mortar asap atap 3&times;8 kiri (24 tabung, yaw -33.02&deg;), &amp; Afghanit APS anti-APFSDS.
+            Koordinat di-render 1:1 dari <code>T14Armata.cs v1.9.12</code> dan raycast mesh
+            <code>hull/turret/gun.t14mesh</code>. Armor belakang, atap bertingkat, 32 kaset carousel kustom,
+            kru rata 1.22m bebas glacis, &amp; pembatas depresi belakang <code>+0.8&deg;</code>.
           </p>
         </section>
       </div>

@@ -1,0 +1,1029 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3UBK25 Sokol-V — Trajectory Curve Editor &amp; Simulator</title>
+  <style>
+    :root {
+      --bg: #0f151c;
+      --surface: #151d26;
+      --surface-2: #1b2530;
+      --border: #283544;
+      --text: #e6edf3;
+      --muted: #8fa0b2;
+      --accent: #38bdf8;
+      --accent-dim: rgba(56, 189, 248, 0.16);
+      --green: #34d399;
+      --amber: #f59e0b;
+      --red: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: var(--sans); font-size: 13px;
+      overflow: hidden;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: 1fr 330px;
+      height: 100vh;
+      width: 100vw;
+    }
+    .main {
+      display: grid;
+      grid-template-rows: auto 1fr auto auto;
+      min-width: 0;
+      background: radial-gradient(circle at 50% 100%, #172330 0%, var(--bg) 70%);
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(15, 21, 28, 0.92);
+    }
+    .title-wrap { display: flex; align-items: center; gap: 14px; min-width: 0; }
+    .back-link {
+      color: var(--muted); text-decoration: none; font-size: 12px;
+      padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--surface); white-space: nowrap;
+    }
+    .back-link:hover { color: var(--text); border-color: var(--accent); }
+    h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      font: inherit; font-size: 12px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 10px; cursor: pointer;
+      transition: border-color 0.12s, background 0.12s;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active, button.primary {
+      background: var(--accent-dim); border-color: var(--accent); color: #bae6fd;
+    }
+    button.play-btn {
+      background: rgba(52, 211, 153, 0.16); border-color: var(--green); color: #a7f3d0;
+      font-weight: 600; min-width: 78px;
+    }
+    button.play-btn:hover { background: rgba(52, 211, 153, 0.25); }
+
+    .stage-wrap {
+      position: relative; padding: 14px 18px 8px;
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    canvas#simCanvas {
+      width: 100%; height: 100%;
+      display: block;
+      background: #0b1016;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .legend-overlay {
+      position: absolute; top: 24px; left: 28px;
+      display: flex; gap: 14px; font-size: 11px; color: var(--muted);
+      background: rgba(11, 16, 22, 0.82); padding: 5px 10px;
+      border-radius: 6px; border: 1px solid rgba(40, 53, 68, 0.85);
+      pointer-events: none;
+    }
+    .leg-item { display: inline-flex; align-items: center; gap: 5px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .line-sw { width: 14px; height: 2px; display: inline-block; }
+    .hint-overlay {
+      position: absolute; top: 24px; right: 28px;
+      font-size: 11px; color: var(--muted);
+      background: rgba(11, 16, 22, 0.82); padding: 5px 10px;
+      border-radius: 6px; border: 1px solid rgba(40, 53, 68, 0.85);
+      pointer-events: none;
+    }
+    .warn-pill {
+      position: absolute; bottom: 20px; left: 28px;
+      font-size: 11px; padding: 4px 10px; border-radius: 6px;
+      background: rgba(248, 113, 113, 0.16); border: 1px solid var(--red); color: #fecaca;
+      pointer-events: none; display: none;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 8px;
+      padding: 6px 18px 8px;
+    }
+    .metric {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 10px;
+    }
+    .metric .k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .metric .v { font-family: var(--mono); font-size: 14px; font-weight: 600; margin-top: 2px; color: var(--text); }
+    .metric .v.good { color: var(--green); }
+    .metric .v.warn { color: var(--amber); }
+    .metric .v.bad { color: var(--red); }
+
+    .transport {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 18px 12px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .scrub-wrap { flex: 1; display: flex; align-items: center; gap: 8px; }
+    .scrub-wrap input[type=range] { flex: 1; }
+    .speed-group { display: flex; gap: 4px; }
+    .speed-group button { padding: 4px 8px; font-size: 11px; }
+
+    aside {
+      border-left: 1px solid var(--border);
+      background: var(--surface);
+      display: flex; flex-direction: column;
+      min-height: 0;
+    }
+    .aside-scroll { overflow-y: auto; padding: 14px; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+    section {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      border-radius: 8px; padding: 11px 12px;
+    }
+    h2 {
+      margin: 0 0 9px; font-size: 11px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);
+    }
+    .row { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin-bottom: 9px; }
+    .row:last-child { margin-bottom: 0; }
+    .row label { font-size: 12px; color: var(--text); }
+    .row output { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+    .row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 12px; }
+    .toggle-row:last-child { margin-bottom: 0; }
+    textarea#exportBox {
+      width: 100%; height: 118px;
+      background: #0b1016; color: #bae6fd;
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px; font-family: var(--mono); font-size: 11px; line-height: 1.4;
+      resize: vertical;
+    }
+    .copy-row { display: flex; gap: 6px; margin-top: 8px; }
+    .copy-row button { flex: 1; }
+    .toast {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      background: #10b981; color: #052e1c; font-weight: 700; font-size: 12px;
+      padding: 7px 14px; border-radius: 999px; opacity: 0; pointer-events: none;
+      transition: opacity 0.2s; z-index: 30;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <div class="main">
+    <header>
+      <div class="title-wrap">
+        <a class="back-link" href="/">&larr; 3D Inspector</a>
+        <div>
+          <h1>3UBK25 Sokol-V — Curve Editor &amp; Flight Sim</h1>
+          <div class="sub">Tarik titik P1&ndash;P4 langsung di grafik atau pakai slider, uji animasi, lalu <b>Copy Config</b> untuk dipasang ke <code>T14Armata.cs</code>.</div>
+        </div>
+      </div>
+      <div class="presets">
+        <button type="button" data-preset="v1916" class="active">v1.9.16 (Game)</button>
+        <button type="button" data-preset="v1915">v1.9.15 Lama</button>
+        <button type="button" data-preset="javelin">Javelin High-Arc</button>
+        <button type="button" data-preset="v1914">v1.9.14 Lama</button>
+      </div>
+    </header>
+
+    <div class="stage-wrap">
+      <canvas id="simCanvas"></canvas>
+      <div class="legend-overlay">
+        <span class="leg-item"><span class="line-sw" style="background:#38bdf8"></span>Kurva Target</span>
+        <span class="leg-item"><span class="line-sw" style="background:#34d399; border-top:2px dashed #34d399"></span>Simulasi Aktual (Turn-Rate)</span>
+        <span class="leg-item"><span class="dot" style="background:#f59e0b"></span>P1–P4 Drag</span>
+      </div>
+      <div class="hint-overlay" id="modeHint">Drag P1/P2/P3/P4 untuk ubah setiap segmen</div>
+      <div class="warn-pill" id="lagWarn"></div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric"><div class="k">Apex Height</div><div class="v" id="mApex">-</div></div>
+      <div class="metric"><div class="k">Flight Time</div><div class="v" id="mTime">-</div></div>
+      <div class="metric"><div class="k">Max Climb</div><div class="v" id="mClimb">-</div></div>
+      <div class="metric"><div class="k">Impact Angle</div><div class="v" id="mImpact">-</div></div>
+      <div class="metric"><div class="k">Max G-Load</div><div class="v" id="mG">-</div></div>
+      <div class="metric"><div class="k">Miss Err</div><div class="v" id="mErr">-</div></div>
+      <div class="metric"><div class="k">Live Pitch</div><div class="v" id="mPitch">0.0&deg;</div></div>
+    </div>
+
+    <div class="transport">
+      <button type="button" id="btnPlay" class="play-btn">Play</button>
+      <button type="button" id="btnReplay">Replay</button>
+      <div class="scrub-wrap">
+        <span style="font-family:var(--mono);font-size:11px;color:var(--muted)" id="lblProgress">0%</span>
+        <input type="range" id="sldScrub" min="0" max="1000" value="0" />
+        <span style="font-family:var(--mono);font-size:11px;color:var(--muted)" id="lblTime">0.00s</span>
+      </div>
+      <div class="speed-group">
+        <button type="button" data-timescale="0.25">0.25x</button>
+        <button type="button" data-timescale="0.5">0.5x</button>
+        <button type="button" data-timescale="1" class="active">1x</button>
+        <button type="button" data-timescale="2">2x</button>
+      </div>
+    </div>
+  </div>
+
+  <aside>
+    <div class="aside-scroll">
+      <section>
+        <h2>Skenario &amp; Skala</h2>
+        <div class="row">
+          <label for="sldDist">Jarak Target</label><output id="outDist">1000 m</output>
+          <input type="range" id="sldDist" min="50" max="4000" step="25" value="1000" />
+        </div>
+        <div class="row">
+          <label for="sldSpeed">Kecepatan Rudal</label><output id="outSpeed">150 m/s</output>
+          <input type="range" id="sldSpeed" min="50" max="450" step="5" value="150" />
+        </div>
+        <div class="row">
+          <label for="sldTurn">Max Turn Rate</label><output id="outTurn">140 &deg;/s</output>
+          <input type="range" id="sldTurn" min="20" max="600" step="5" value="140" />
+        </div>
+        <div class="toggle-row">
+          <label for="chkRealScale">Skala 1:1 (tanpa pembesaran Y)</label>
+          <input type="checkbox" id="chkRealScale" />
+        </div>
+        <div class="toggle-row">
+          <label for="chkLockY">Kunci Skala Y (supaya tinggi terlihat nyata)</label>
+          <input type="checkbox" id="chkLockY" />
+        </div>
+        <div class="toggle-row">
+          <label for="chkShowSim">Tampilkan simulasi Turn-Rate</label>
+          <input type="checkbox" id="chkShowSim" checked />
+        </div>
+      </section>
+
+      <section>
+        <h2>Parameter Kurva 4-Fase</h2>
+        <div class="row">
+          <label for="sldFlatEnd">P1 Flat Launch End</label><output id="outFlatEnd">25%</output>
+          <input type="range" id="sldFlatEnd" min="0" max="75" step="1" value="25" />
+        </div>
+        <div class="row">
+          <label for="sldP1Lift">P1 Tinggi Akhir (Lift)</label><output id="outP1Lift">0% (2.0 m)</output>
+          <input type="range" id="sldP1Lift" min="-50" max="120" step="1" value="0" />
+        </div>
+        <div class="row">
+          <label for="sldClimbEnd">P2 Climb End</label><output id="outClimbEnd">62%</output>
+          <input type="range" id="sldClimbEnd" min="2" max="95" step="1" value="62" />
+        </div>
+        <div class="row">
+          <label for="sldShoulder">P2 Tinggi Bahu Climb</label><output id="outShoulder">86%</output>
+          <input type="range" id="sldShoulder" min="0" max="180" step="1" value="86" />
+        </div>
+        <div class="row">
+          <label for="sldClimbExp">Kurva Climb (S-Curve)</label><output id="outClimbExp">1.00</output>
+          <input type="range" id="sldClimbExp" min="0.15" max="6.00" step="0.05" value="1.00" />
+        </div>
+        <div class="row">
+          <label for="sldDiveStart">P3 Dive Start (Apex)</label><output id="outDiveStart">84%</output>
+          <input type="range" id="sldDiveStart" min="5" max="99" step="1" value="84" />
+        </div>
+        <div class="row">
+          <label for="sldApexRatio">P3 Apex Height</label><output id="outApexRatio">12.5% (125.0 m)</output>
+          <input type="range" id="sldApexRatio" min="0" max="80" step="0.1" value="12.5" />
+        </div>
+        <div class="row">
+          <label for="sldDiveExp">P4 Kelengkungan Dive</label><output id="outDiveExp">2.00</output>
+          <input type="range" id="sldDiveExp" min="0.20" max="12.00" step="0.05" value="2.00" />
+        </div>
+        <div class="row">
+          <label for="sldLaunchAlt">Tinggi Laras / Target</label><output id="outLaunchAlt">2.0 / 1.2 m</output>
+          <input type="range" id="sldLaunchAlt" min="0.5" max="15.0" step="0.2" value="2.0" />
+        </div>
+      </section>
+
+      <section>
+        <h2>Export ke T14Armata.cs</h2>
+        <textarea id="exportBox" readonly></textarea>
+        <div class="copy-row">
+          <button type="button" id="btnCopyJson" class="primary">Copy Config JSON</button>
+          <button type="button" id="btnCopyCsharp">Copy C#</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+</div>
+<div class="toast" id="toast">Tersalin ke clipboard!</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var PRESETS = {
+    v1916: {
+      dist: 1000, speed: 150, turnDeg: 140,
+      flatEnd: 0.234, p1Lift: 0.145, climbEnd: 0.511, shoulder: 1.00, climbExp: 1.00,
+      diveStart: 0.803, apexRatio: 0.068, diveExp: 1.71, p4Frac: 0.55, launchY: 2.0, tgtY: 1.2
+    },
+    v1915: {
+      dist: 1000, speed: 150, turnDeg: 140,
+      flatEnd: 0.25, p1Lift: 0.00, climbEnd: 0.62, shoulder: 0.86, climbExp: 1.00,
+      diveStart: 0.84, apexRatio: 0.125, diveExp: 2.00, p4Frac: 0.55, launchY: 2.0, tgtY: 1.2
+    },
+    javelin: {
+      dist: 1200, speed: 140, turnDeg: 180,
+      flatEnd: 0.08, p1Lift: 0.00, climbEnd: 0.42, shoulder: 0.92, climbExp: 0.80,
+      diveStart: 0.78, apexRatio: 0.180, diveExp: 2.20, p4Frac: 0.55, launchY: 2.0, tgtY: 1.2
+    },
+    v1914: {
+      dist: 1000, speed: 150, turnDeg: 90,
+      flatEnd: 0.00, p1Lift: 0.00, climbEnd: 0.22, shoulder: 1.00, climbExp: 0.65,
+      diveStart: 0.83, apexRatio: 0.055, diveExp: 1.65, p4Frac: 0.55, launchY: 2.0, tgtY: 1.2
+    }
+  };
+
+  var st = Object.assign({}, PRESETS.v1916);
+  var simScale = 1.0;
+  var playing = false;
+  var progressT = 0; // 0 .. totalTime
+  var lastFrameMs = 0;
+  var draggingId = null;
+  var dragYTop = null;
+  var lockedYTop = null;
+
+  var canvas = document.getElementById("simCanvas");
+  var ctx = canvas.getContext("2d");
+
+  var sliders = {
+    dist: document.getElementById("sldDist"),
+    speed: document.getElementById("sldSpeed"),
+    turnDeg: document.getElementById("sldTurn"),
+    flatEnd: document.getElementById("sldFlatEnd"),
+    p1Lift: document.getElementById("sldP1Lift"),
+    climbEnd: document.getElementById("sldClimbEnd"),
+    shoulder: document.getElementById("sldShoulder"),
+    climbExp: document.getElementById("sldClimbExp"),
+    diveStart: document.getElementById("sldDiveStart"),
+    apexRatio: document.getElementById("sldApexRatio"),
+    diveExp: document.getElementById("sldDiveExp"),
+    launchY: document.getElementById("sldLaunchAlt")
+  };
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+  function enforceConstraints() {
+    st.flatEnd = clamp(st.flatEnd, 0.00, 0.75);
+    st.p1Lift = clamp(st.p1Lift, -0.50, 1.20);
+    st.climbEnd = clamp(st.climbEnd, Math.max(0.02, st.flatEnd + 0.01), 0.95);
+    st.diveStart = clamp(st.diveStart, st.climbEnd + 0.01, 0.99);
+    st.shoulder = clamp(st.shoulder, 0.00, 1.80);
+    st.climbExp = clamp(st.climbExp, 0.15, 6.00);
+    st.apexRatio = clamp(st.apexRatio, 0.000, 0.80);
+    st.diveExp = clamp(st.diveExp, 0.20, 12.00);
+    st.p4Frac = clamp(st.p4Frac || 0.55, 0.12, 0.88);
+    st.launchY = clamp(st.launchY, 0.5, 15.0);
+  }
+
+  function apexH() {
+    return clamp(st.dist * st.apexRatio, 0, 1200);
+  }
+
+  function p1EndAlt() {
+    return Math.max(0.5, st.launchY + st.p1Lift * apexH());
+  }
+
+  function evalIdealY(u) {
+    var aH = apexH();
+    var ly = st.launchY;
+    var ty = st.tgtY;
+    var fE = st.flatEnd;
+    var cE = st.climbEnd;
+    var dS = st.diveStart;
+    var p1Y = p1EndAlt();
+    if (u <= fE) {
+      if (fE <= 0.0005 || Math.abs(p1Y - ly) < 0.001) return ly;
+      var q0 = clamp(u / fE, 0, 1);
+      return ly + (p1Y - ly) * q0;
+    }
+    var p2Y = Math.max(0.5, ty + aH * st.shoulder);
+    if (u <= cE) {
+      var q = clamp((u - fE) / Math.max(0.001, cE - fE), 0, 1);
+      var s = 0.5 - 0.5 * Math.cos(Math.PI * q);
+      s = Math.pow(s, st.climbExp);
+      return p1Y + (p2Y - p1Y) * s;
+    }
+    var p3Y = ty + aH;
+    if (u <= dS) {
+      var q2 = clamp((u - cE) / Math.max(0.001, dS - cE), 0, 1);
+      var s2 = Math.sin(q2 * Math.PI * 0.5);
+      return p2Y + (p3Y - p2Y) * s2;
+    }
+    var p = clamp((u - dS) / Math.max(0.001, 1.0 - dS), 0, 1);
+    return ty + aH * (1.0 - Math.pow(p, st.diveExp));
+  }
+
+  // Forward Euler kinematic simulation with turn-rate limit matching T14IrTopAttackGuidance
+  function computeTrajectory() {
+    var ideal = [];
+    var N = 260;
+    var totalLen = 0;
+    var maxClimbDeg = 0;
+    var maxY = Math.max(st.launchY, st.tgtY, st.tgtY + apexH());
+    for (var i = 0; i <= N; i++) {
+      var u = i / N;
+      var x = u * st.dist;
+      var y = evalIdealY(u);
+      if (y > maxY) maxY = y;
+      ideal.push({ x: x, y: y, u: u });
+      if (i > 0) {
+        var dx = x - ideal[i - 1].x;
+        var dy = y - ideal[i - 1].y;
+        totalLen += Math.hypot(dx, dy);
+        var deg = Math.atan2(dy, dx) * 180 / Math.PI;
+        if (deg > maxClimbDeg) maxClimbDeg = deg;
+      }
+    }
+    var dyImp = ideal[N].y - ideal[N - 4].y;
+    var dxImp = ideal[N].x - ideal[N - 4].x;
+    var impactDeg = Math.atan2(-dyImp, dxImp) * 180 / Math.PI;
+
+    // Simulate turn-rate-limited missile following carrot lookahead
+    var sim = [];
+    var sx = 0, sy = st.launchY, ang = 0, t = 0, dt = 0.02;
+    var maxG = 0;
+    var maxRad = st.turnDeg * Math.PI / 180;
+    sim.push({ x: sx, y: sy, ang: ang, t: t });
+    var minDistToTgt = 1e9;
+    for (var step = 0; step < 3000; step++) {
+      var dNow = Math.hypot(st.dist - sx, st.tgtY - sy);
+      if (dNow < minDistToTgt) minDistToTgt = dNow;
+      if (sx >= st.dist || dNow < Math.max(3, st.speed * dt * 1.1) || t > 45) break;
+
+      var horizLeft = Math.max(0, st.dist - sx);
+      var look = clamp(horizLeft * 0.18, 10, 38);
+      var nextX = Math.min(st.dist, sx + look);
+      var nextY = evalIdealY(nextX / st.dist);
+      var goalX = (horizLeft <= 0.5 || dNow < 28) ? st.dist : nextX;
+      var goalY = (horizLeft <= 0.5 || dNow < 28) ? st.tgtY : nextY;
+      var goalAng = Math.atan2(goalY - sy, goalX - sx);
+
+      var diff = goalAng - ang;
+      while (diff > Math.PI) diff -= 2 * Math.PI;
+      while (diff < -Math.PI) diff += 2 * Math.PI;
+      var turnLimit = (dNow < 45 ? Math.max(maxRad * 1.75, 220 * Math.PI / 180) : maxRad) * dt;
+      var dAng = clamp(diff, -turnLimit, turnLimit);
+      ang += dAng;
+      var gLoad = Math.abs((dAng / dt) * st.speed) / 9.81;
+      if (gLoad > maxG) maxG = gLoad;
+
+      sx += Math.cos(ang) * st.speed * dt;
+      sy += Math.sin(ang) * st.speed * dt;
+      t += dt;
+      if (sy > maxY) maxY = sy;
+      sim.push({ x: sx, y: sy, ang: ang, t: t });
+      if (sy < -5) break;
+    }
+
+    var lastSim = sim[sim.length - 1];
+    var missErr = Math.hypot(lastSim.x - st.dist, lastSim.y - st.tgtY);
+    if (minDistToTgt < missErr) missErr = minDistToTgt;
+    var simImpDeg = -lastSim.ang * 180 / Math.PI;
+
+    return {
+      ideal: ideal, sim: sim, totalLen: totalLen, totalTime: lastSim.t,
+      maxY: maxY, maxClimbDeg: maxClimbDeg, impactDeg: impactDeg,
+      simImpDeg: simImpDeg, maxG: maxG, missErr: missErr
+    };
+  }
+
+  function getViewport() {
+    var rect = canvas.getBoundingClientRect();
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = Math.max(300, Math.round(rect.width));
+    var h = Math.max(200, Math.round(rect.height));
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { w: w, h: h };
+  }
+
+  function makeMapper(vp, data) {
+    var padL = 62, padR = 54, padT = 56, padB = 56;
+    var plotW = vp.w - padL - padR;
+    var plotH = vp.h - padT - padB;
+    var realScale = document.getElementById("chkRealScale").checked;
+    var lockY = document.getElementById("chkLockY").checked;
+    var yTop;
+    if (realScale) {
+      yTop = Math.max(st.dist * (plotH / plotW), data.maxY * 1.15);
+    } else if (dragYTop !== null) {
+      // Hold Y scale steady while dragging so lowering P3/P2 visibly sinks down on screen
+      yTop = Math.max(dragYTop, data.maxY * 1.06);
+      dragYTop = yTop;
+    } else if (lockY && lockedYTop !== null) {
+      yTop = Math.max(lockedYTop, data.maxY * 1.06);
+      lockedYTop = yTop;
+    } else {
+      yTop = Math.max(data.maxY * 1.24, 10);
+      if (lockY) lockedYTop = yTop;
+    }
+    return {
+      padL: padL, padR: padR, padT: padT, padB: padB,
+      plotW: plotW, plotH: plotH, yTop: yTop,
+      toX: function (xM) { return padL + (xM / st.dist) * plotW; },
+      toY: function (yM) { return padT + plotH - (yM / yTop) * plotH; },
+      fromX: function (px) { return ((px - padL) / plotW) * st.dist; },
+      fromY: function (py) { return ((padT + plotH - py) / plotH) * yTop; }
+    };
+  }
+
+  function getHandles() {
+    var aH = apexH();
+    var p4u = st.diveStart + (1 - st.diveStart) * (st.p4Frac || 0.55);
+    return [
+      { id: "p1", label: "P1 Flat", x: st.flatEnd * st.dist, y: p1EndAlt() },
+      { id: "p2", label: "P2 Climb", x: st.climbEnd * st.dist, y: Math.max(0.5, st.tgtY + aH * st.shoulder) },
+      { id: "p3", label: "P3 Apex", x: st.diveStart * st.dist, y: st.tgtY + aH },
+      { id: "p4", label: "P4 Dive", x: p4u * st.dist, y: evalIdealY(p4u) }
+    ];
+  }
+
+  function drawTank(x, y, facingRight, color, burning) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (!facingRight) ctx.scale(-1, 1);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = "rgba(30, 41, 59, 0.9)";
+    ctx.lineWidth = 1.6;
+    // Hull
+    ctx.beginPath();
+    ctx.rect(-18, -11, 36, 8);
+    ctx.fill(); ctx.stroke();
+    // Turret
+    ctx.beginPath();
+    ctx.moveTo(-9, -11); ctx.lineTo(-6, -18); ctx.lineTo(7, -18); ctx.lineTo(10, -11);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Barrel
+    ctx.beginPath(); ctx.moveTo(8, -15); ctx.lineTo(24, -15); ctx.stroke();
+    // Wheels
+    for (var w = -13; w <= 13; w += 6.5) {
+      ctx.beginPath(); ctx.arc(w, -2, 2.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    if (burning) {
+      ctx.fillStyle = "rgba(248, 113, 113, 0.85)";
+      ctx.beginPath();
+      ctx.moveTo(-10, -18); ctx.lineTo(-4, -30); ctx.lineTo(0, -23);
+      ctx.lineTo(5, -33); ctx.lineTo(10, -18); ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function render() {
+    var vp = getViewport();
+    var data = computeTrajectory();
+    var map = makeMapper(vp, data);
+    var showSim = document.getElementById("chkShowSim").checked;
+
+    ctx.clearRect(0, 0, vp.w, vp.h);
+
+    // Subtle background grid
+    ctx.strokeStyle = "rgba(40, 53, 68, 0.55)";
+    ctx.lineWidth = 1;
+    ctx.font = "11px ui-monospace, monospace";
+    ctx.fillStyle = "#64748b";
+
+    var yStep = map.yTop > 900 ? 200 : (map.yTop > 400 ? 100 : (map.yTop > 180 ? 40 : (map.yTop > 60 ? 20 : (map.yTop > 22 ? 5 : 2))));
+    for (var ym = 0; ym <= map.yTop; ym += yStep) {
+      var py = map.toY(ym);
+      ctx.beginPath(); ctx.moveTo(map.padL, py); ctx.lineTo(vp.w - map.padR, py); ctx.stroke();
+      ctx.textAlign = "right"; ctx.textBaseline = "middle";
+      ctx.fillText(ym + "m", map.padL - 8, py);
+    }
+
+    var xStep = st.dist > 2600 ? 800 : (st.dist > 1400 ? 400 : (st.dist > 700 ? 200 : (st.dist > 300 ? 100 : 50)));
+    for (var xm = 0; xm <= st.dist; xm += xStep) {
+      var px = map.toX(xm);
+      ctx.beginPath(); ctx.moveTo(px, map.padT); ctx.lineTo(px, map.toY(0)); ctx.stroke();
+      ctx.textAlign = "center"; ctx.textBaseline = "top";
+      ctx.fillText(xm + "m", px, map.toY(0) + 8);
+    }
+
+    // Ground baseline
+    ctx.strokeStyle = "#475569";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(map.padL - 22, map.toY(0));
+    ctx.lineTo(vp.w - map.padR + 22, map.toY(0));
+    ctx.stroke();
+
+    // Vertical phase dividers
+    ctx.save();
+    ctx.setLineDash([4, 5]);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+    ctx.lineWidth = 1;
+    var lastLblX = -999;
+    [
+      { u: st.flatEnd, lbl: "FLAT END" },
+      { u: st.climbEnd, lbl: "CRUISE" },
+      { u: st.diveStart, lbl: "ROLL-OVER" }
+    ].forEach(function (ph) {
+      var x = map.toX(ph.u * st.dist);
+      ctx.beginPath(); ctx.moveTo(x, map.padT); ctx.lineTo(x, map.toY(0)); ctx.stroke();
+      if (x - lastLblX >= 48) {
+        ctx.fillStyle = "rgba(148, 163, 184, 0.70)";
+        ctx.textAlign = "center"; ctx.textBaseline = "top";
+        ctx.font = "9px ui-monospace, monospace";
+        ctx.fillText(ph.lbl, x, map.toY(0) + 24);
+        lastLblX = x;
+      }
+    });
+    ctx.restore();
+
+    // Fill area under ideal curve
+    ctx.beginPath();
+    ctx.moveTo(map.toX(0), map.toY(0));
+    for (var i = 0; i < data.ideal.length; i++) {
+      ctx.lineTo(map.toX(data.ideal[i].x), map.toY(data.ideal[i].y));
+    }
+    ctx.lineTo(map.toX(st.dist), map.toY(0));
+    ctx.closePath();
+    var grad = ctx.createLinearGradient(0, map.padT, 0, map.toY(0));
+    grad.addColorStop(0, "rgba(56, 189, 248, 0.20)");
+    grad.addColorStop(1, "rgba(56, 189, 248, 0.01)");
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Ideal curve
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    for (var i2 = 0; i2 < data.ideal.length; i2++) {
+      var ix = map.toX(data.ideal[i2].x), iy = map.toY(data.ideal[i2].y);
+      if (i2 === 0) ctx.moveTo(ix, iy); else ctx.lineTo(ix, iy);
+    }
+    ctx.stroke();
+
+    // Turn-rate simulated actual curve
+    if (showSim && data.sim.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (var k = 0; k < data.sim.length; k++) {
+        var sx = map.toX(data.sim[k].x), sy = map.toY(data.sim[k].y);
+        if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Tanks
+    var done = progressT >= data.totalTime * 0.995 && data.totalTime > 0;
+    drawTank(map.toX(0), map.toY(0), true, "#60a5fa", false);
+    drawTank(map.toX(st.dist), map.toY(0), false, "#f87171", done);
+
+    // Animated missile along simulated path
+    var idx = 0;
+    if (data.sim.length > 1) {
+      var frac = clamp(progressT / Math.max(0.01, data.totalTime), 0, 1);
+      idx = Math.min(data.sim.length - 1, Math.round(frac * (data.sim.length - 1)));
+      var pt = data.sim[idx];
+      // Trail
+      if (idx > 0) {
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (var tr = Math.max(0, idx - 35); tr <= idx; tr++) {
+          var tx = map.toX(data.sim[tr].x), ty = map.toY(data.sim[tr].y);
+          if (tr === Math.max(0, idx - 35)) ctx.moveTo(tx, ty); else ctx.lineTo(tx, ty);
+        }
+        ctx.stroke();
+      }
+      // Missile sprite
+      var mx = map.toX(pt.x), my = map.toY(pt.y);
+      var mNext = data.sim[Math.min(data.sim.length - 1, idx + 1)];
+      var mPrev = data.sim[Math.max(0, idx - 1)];
+      var screenAng = Math.atan2(map.toY(mNext.y) - map.toY(mPrev.y), map.toX(mNext.x) - map.toX(mPrev.x));
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(screenAng);
+      ctx.fillStyle = "#fef08a";
+      ctx.beginPath();
+      ctx.moveTo(11, 0); ctx.lineTo(-7, -3.5); ctx.lineTo(-5, 0); ctx.lineTo(-7, 3.5);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+
+      // Explosion flash at impact
+      if (done) {
+        ctx.fillStyle = "rgba(251, 146, 60, 0.35)";
+        ctx.beginPath(); ctx.arc(map.toX(st.dist), map.toY(st.tgtY), 22, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "rgba(254, 240, 138, 0.85)";
+        ctx.beginPath(); ctx.arc(map.toX(st.dist), map.toY(st.tgtY), 8, 0, Math.PI * 2); ctx.fill();
+      }
+
+      document.getElementById("mPitch").textContent = (pt.ang * 180 / Math.PI).toFixed(1) + "\u00B0";
+      document.getElementById("lblProgress").textContent = Math.round(frac * 100) + "%";
+      document.getElementById("lblTime").textContent = pt.t.toFixed(2) + "s";
+      document.getElementById("sldScrub").value = Math.round(frac * 1000);
+    }
+
+    // Draggable control handles
+    var handles = getHandles();
+    handles.forEach(function (h) {
+      var hx = map.toX(h.x), hy = map.toY(h.y);
+      var active = (draggingId === h.id);
+      ctx.fillStyle = active ? "#fef08a" : "#f59e0b";
+      ctx.strokeStyle = "#0b1016";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(hx, hy, active ? 8.5 : 7, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+
+      ctx.font = "bold 10px ui-monospace, monospace";
+      ctx.fillStyle = "#fde68a";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(h.label, hx, hy - 11);
+    });
+
+    // Telemetry metrics
+    document.getElementById("mApex").textContent = apexH().toFixed(1) + " m";
+    document.getElementById("mTime").textContent = data.totalTime.toFixed(2) + " s";
+    document.getElementById("mClimb").textContent = data.maxClimbDeg.toFixed(1) + "\u00B0";
+    var impEl = document.getElementById("mImpact");
+    impEl.textContent = (showSim ? data.simImpDeg : data.impactDeg).toFixed(1) + "\u00B0";
+    impEl.className = "v " + (data.impactDeg >= 40 && data.impactDeg <= 70 ? "good" : "warn");
+    var gEl = document.getElementById("mG");
+    gEl.textContent = data.maxG.toFixed(1) + " G";
+    gEl.className = "v " + (data.maxG <= 25 ? "good" : (data.maxG <= 40 ? "warn" : "bad"));
+    var eEl = document.getElementById("mErr");
+    eEl.textContent = data.missErr.toFixed(1) + " m";
+    eEl.className = "v " + (data.missErr < 4 ? "good" : (data.missErr < 10 ? "warn" : "bad"));
+
+    var warnEl = document.getElementById("lagWarn");
+    if (showSim && data.missErr >= 6) {
+      warnEl.style.display = "block";
+      warnEl.textContent = "Peringatan: tikungan terlalu tajam untuk Turn Rate " + st.turnDeg + "\u00B0/s (miss " + data.missErr.toFixed(1) + "m).";
+    } else {
+      warnEl.style.display = "none";
+    }
+
+    updateExportBox();
+    lastView = { map: map, data: data, handles: handles };
+    return lastView;
+  }
+
+  function syncSliders() {
+    var aH = apexH();
+    sliders.dist.value = st.dist;
+    sliders.speed.value = st.speed;
+    sliders.turnDeg.value = st.turnDeg;
+    sliders.flatEnd.value = Math.round(st.flatEnd * 100);
+    sliders.p1Lift.value = Math.round(st.p1Lift * 100);
+    sliders.climbEnd.value = Math.round(st.climbEnd * 100);
+    sliders.shoulder.value = Math.round(st.shoulder * 100);
+    sliders.climbExp.value = st.climbExp.toFixed(2);
+    sliders.diveStart.value = Math.round(st.diveStart * 100);
+    sliders.apexRatio.value = (st.apexRatio * 100).toFixed(1);
+    sliders.diveExp.value = st.diveExp.toFixed(2);
+    sliders.launchY.value = st.launchY.toFixed(1);
+
+    document.getElementById("outDist").textContent = st.dist + " m";
+    document.getElementById("outSpeed").textContent = st.speed + " m/s";
+    document.getElementById("outTurn").textContent = st.turnDeg + " \u00B0/s";
+    document.getElementById("outFlatEnd").textContent = Math.round(st.flatEnd * 100) + "%";
+    document.getElementById("outP1Lift").textContent = Math.round(st.p1Lift * 100) + "% (" + p1EndAlt().toFixed(1) + " m)";
+    document.getElementById("outClimbEnd").textContent = Math.round(st.climbEnd * 100) + "%";
+    document.getElementById("outShoulder").textContent = Math.round(st.shoulder * 100) + "% (" + Math.max(0.5, st.tgtY + aH * st.shoulder).toFixed(1) + " m)";
+    document.getElementById("outClimbExp").textContent = st.climbExp.toFixed(2);
+    document.getElementById("outDiveStart").textContent = Math.round(st.diveStart * 100) + "%";
+    document.getElementById("outApexRatio").textContent = (st.apexRatio * 100).toFixed(1) + "% (" + aH.toFixed(1) + " m)";
+    document.getElementById("outDiveExp").textContent = st.diveExp.toFixed(2);
+    document.getElementById("outLaunchAlt").textContent = st.launchY.toFixed(1) + " / " + st.tgtY.toFixed(1) + " m";
+  }
+
+  function exportJsonObj() {
+    return {
+      flatEnd: +st.flatEnd.toFixed(3),
+      p1Lift: +st.p1Lift.toFixed(3),
+      climbEnd: +st.climbEnd.toFixed(3),
+      climbShoulder: +st.shoulder.toFixed(3),
+      climbExp: +st.climbExp.toFixed(2),
+      diveStart: +st.diveStart.toFixed(3),
+      apexRatio: +st.apexRatio.toFixed(3),
+      diveExp: +st.diveExp.toFixed(2),
+      speedMs: st.speed,
+      turnRateDegPerSec: st.turnDeg
+    };
+  }
+
+  function updateExportBox() {
+    document.getElementById("exportBox").value = JSON.stringify(exportJsonObj(), null, 2);
+  }
+
+  function showToast(msg) {
+    var t = document.getElementById("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(showToast._tm);
+    showToast._tm = setTimeout(function () { t.classList.remove("show"); }, 1400);
+  }
+
+  // Bind sliders
+  Object.keys(sliders).forEach(function (k) {
+    sliders[k].addEventListener("input", function () {
+      var v = parseFloat(sliders[k].value);
+      if (k === "flatEnd" || k === "p1Lift" || k === "climbEnd" || k === "shoulder" || k === "diveStart" || k === "apexRatio") v /= 100;
+      st[k] = v;
+      enforceConstraints();
+      syncSliders();
+      render();
+      clearPresetActive();
+    });
+  });
+
+  function clearPresetActive() {
+    document.querySelectorAll("[data-preset]").forEach(function (b) { b.classList.remove("active"); });
+  }
+
+  document.querySelectorAll("[data-preset]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var p = PRESETS[btn.getAttribute("data-preset")];
+      if (!p) return;
+      st = Object.assign({}, p);
+      progressT = 0;
+      syncSliders();
+      render();
+      document.querySelectorAll("[data-preset]").forEach(function (b) { b.classList.toggle("active", b === btn); });
+    });
+  });
+
+  document.getElementById("chkRealScale").addEventListener("change", render);
+  document.getElementById("chkLockY").addEventListener("change", function () {
+    if (this.checked && lastView) {
+      lockedYTop = lastView.map.yTop;
+    } else {
+      lockedYTop = null;
+    }
+    render();
+  });
+  document.getElementById("chkShowSim").addEventListener("change", render);
+
+  document.getElementById("btnPlay").addEventListener("click", function () {
+    playing = !playing;
+    if (playing) {
+      var d = computeTrajectory();
+      if (progressT >= d.totalTime * 0.995) progressT = 0;
+      lastFrameMs = performance.now();
+      requestAnimationFrame(tick);
+    }
+    this.textContent = playing ? "Pause" : "Play";
+  });
+
+  document.getElementById("btnReplay").addEventListener("click", function () {
+    progressT = 0;
+    playing = true;
+    document.getElementById("btnPlay").textContent = "Pause";
+    lastFrameMs = performance.now();
+    requestAnimationFrame(tick);
+  });
+
+  document.getElementById("sldScrub").addEventListener("input", function () {
+    var d = computeTrajectory();
+    progressT = (parseFloat(this.value) / 1000) * d.totalTime;
+    playing = false;
+    document.getElementById("btnPlay").textContent = "Play";
+    render();
+  });
+
+  document.querySelectorAll("[data-timescale]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      simScale = parseFloat(btn.getAttribute("data-timescale"));
+      document.querySelectorAll("[data-timescale]").forEach(function (b) { b.classList.toggle("active", b === btn); });
+    });
+  });
+
+  document.getElementById("btnCopyJson").addEventListener("click", function () {
+    navigator.clipboard.writeText(JSON.stringify(exportJsonObj(), null, 2)).then(function () {
+      showToast("Config JSON tersalin!");
+    });
+  });
+
+  document.getElementById("btnCopyCsharp").addEventListener("click", function () {
+    var cs = [
+      "const float flatEnd = " + st.flatEnd.toFixed(3) + "f;",
+      "const float p1Lift = " + st.p1Lift.toFixed(3) + "f;",
+      "const float climbEnd = " + st.climbEnd.toFixed(3) + "f;",
+      "const float climbShoulder = " + st.shoulder.toFixed(3) + "f;",
+      "const float climbExp = " + st.climbExp.toFixed(2) + "f;",
+      "const float diveStart = " + st.diveStart.toFixed(3) + "f;",
+      "const float apexRatio = " + st.apexRatio.toFixed(3) + "f;",
+      "const float diveExp = " + st.diveExp.toFixed(2) + "f;",
+      "const float speedMs = " + st.speed.toFixed(1) + "f;",
+      "const float diveTurnDeg = " + st.turnDeg.toFixed(1) + "f;"
+    ].join("\n");
+    navigator.clipboard.writeText(cs).then(function () { showToast("Snippet C# tersalin!"); });
+  });
+
+  // Pointer dragging on canvas handles
+  function canvasPoint(ev) {
+    var r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  canvas.addEventListener("pointerdown", function (ev) {
+    var pt = canvasPoint(ev);
+    var res = render();
+    var best = null, bestD = 20;
+    res.handles.forEach(function (h) {
+      var d = Math.hypot(pt.x - res.map.toX(h.x), pt.y - res.map.toY(h.y));
+      if (d < bestD) { bestD = d; best = h.id; }
+    });
+    if (best) {
+      draggingId = best;
+      dragYTop = res.map.yTop;
+      canvas.setPointerCapture(ev.pointerId);
+      canvas.style.cursor = "grabbing";
+    }
+  });
+
+  var lastView = null;
+
+  canvas.addEventListener("pointermove", function (ev) {
+    var pt = canvasPoint(ev);
+    if (!draggingId) {
+      if (!lastView) lastView = render();
+      var over = lastView.handles.some(function (h) {
+        return Math.hypot(pt.x - lastView.map.toX(h.x), pt.y - lastView.map.toY(h.y)) < 16;
+      });
+      canvas.style.cursor = over ? "grab" : "crosshair";
+      return;
+    }
+    var res = render();
+    var u = clamp(res.map.fromX(pt.x) / st.dist, 0.0, 0.995);
+    var y = Math.max(0.0, res.map.fromY(pt.y));
+    var aH = apexH();
+    if (draggingId === "p1") {
+      st.flatEnd = clamp(u, 0.00, Math.min(0.75, st.climbEnd - 0.01));
+      st.p1Lift = clamp((Math.max(0.5, y) - st.launchY) / Math.max(1, aH), -0.50, 1.20);
+    } else if (draggingId === "p2") {
+      st.climbEnd = clamp(u, Math.max(0.02, st.flatEnd + 0.01), Math.min(0.95, st.diveStart - 0.01));
+      st.shoulder = clamp((Math.max(0.5, y) - st.tgtY) / Math.max(1, aH), 0.00, 1.80);
+    } else if (draggingId === "p3") {
+      st.diveStart = clamp(u, Math.max(0.05, st.climbEnd + 0.01), 0.99);
+      st.apexRatio = clamp((y - st.tgtY) / st.dist, 0.000, 0.80);
+    } else if (draggingId === "p4") {
+      st.p4Frac = clamp((u - st.diveStart) / Math.max(0.005, 1.0 - st.diveStart), 0.12, 0.88);
+      var frac = clamp((y - st.tgtY) / Math.max(1, aH), 0.02, 0.98);
+      var rel = clamp(1.0 - frac, 0.02, 0.98);
+      // 1 - p4Frac^diveExp = frac => diveExp = ln(rel) / ln(p4Frac)
+      st.diveExp = clamp(Math.log(rel) / Math.log(st.p4Frac), 0.20, 12.00);
+    }
+    enforceConstraints();
+    syncSliders();
+    clearPresetActive();
+    render();
+  });
+
+  function endDrag() {
+    if (draggingId !== null && document.getElementById("chkLockY").checked && dragYTop !== null) {
+      lockedYTop = dragYTop;
+    }
+    draggingId = null;
+    dragYTop = null;
+    canvas.style.cursor = "crosshair";
+    render();
+  }
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+
+  function tick(now) {
+    if (!playing) return;
+    var dt = Math.min(0.05, (now - lastFrameMs) / 1000) * simScale;
+    lastFrameMs = now;
+    var d = render().data;
+    progressT += dt;
+    if (progressT >= d.totalTime) {
+      progressT = d.totalTime;
+      playing = false;
+      document.getElementById("btnPlay").textContent = "Play";
+      render();
+      return;
+    }
+    render();
+    requestAnimationFrame(tick);
+  }
+
+  window.addEventListener("resize", render);
+  syncSliders();
+  render();
+})();
+</script>
+</body>
+</html>

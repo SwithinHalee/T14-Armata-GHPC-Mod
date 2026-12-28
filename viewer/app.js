@@ -1024,13 +1024,21 @@
     });
   }
 
-  // Articulation & exploded view
+  // Articulation & exploded view (with live rear-deck depression clamp matching T14Armata.cs v1.9.10!)
   function applyArticulation() {
     var tYaw = parseFloat(document.getElementById("sldTurretYaw").value);
     var gPitch = parseFloat(document.getElementById("sldGunPitch").value);
     var rYaw = parseFloat(document.getElementById("sldRwsYaw").value);
     var rPitch = parseFloat(document.getElementById("sldRwsPitch").value);
     var explode = parseFloat(document.getElementById("sldExplode").value) / 100.0;
+
+    var absYaw = Math.abs(((tYaw + 540) % 360) - 180);
+    var minElev;
+    if (absYaw <= 112) minElev = -7.0;
+    else if (absYaw <= 130) minElev = -7.0 + (-2.5 - -7.0) * ((absYaw - 112) / 18);
+    else if (absYaw <= 148) minElev = -2.5 + (0.2 - -2.5) * ((absYaw - 130) / 18);
+    else minElev = 0.8;
+    if (gPitch < minElev) gPitch = minElev;
 
     document.getElementById("outTurretYaw").textContent = tYaw.toFixed(0) + "\u00B0";
     document.getElementById("outGunPitch").textContent = gPitch.toFixed(1) + "\u00B0";
