@@ -6,7 +6,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(CampaignAllModern.CampaignAllModernMod), "Campaign All Modern", "1.2.1", "Antigravity")]
+[assembly: MelonInfo(typeof(CampaignAllModern.CampaignAllModernMod), "Campaign All Modern", "1.1.1", "Antigravity")]
 [assembly: MelonGame("Radian Simulations LLC", "GHPC")]
 
 namespace CampaignAllModern
@@ -33,10 +33,13 @@ namespace CampaignAllModern
         // Modern vehicle pools (every key is checked dynamically against UnitPrefabLookupScriptable before use)
         private static readonly WeightedKey[] PactMbtPool = new WeightedKey[]
         {
-            new WeightedKey("T14Armata",     35), // T-14 Armata (Unmanned turret + Afghanit APS + 2A82-1M)
-            new WeightedKey("Object195T95",  35), // Object 195 (T-95) (152mm 2A83 + 30mm 2A42 + APS)
-            new WeightedKey("T90MPrototype", 20), // T-90M
+            new WeightedKey("T14Armata",     25), // T-14 Armata (Unmanned turret + Afghanit APS + 2A82-1M)
+            new WeightedKey("T90MPrototype", 25), // T-90M
+            new WeightedKey("T72B3A",        20), // T-72B3A (Arena-M APS)
+            new WeightedKey("T72M1",         10), // PIL -> T-72B3M (Relikt/UBH + Sosna-U + 3BM60)
             new WeightedKey("T80B",          10), // PIL -> T-80U (Kontakt-5 + Sosna-U + 3BM60)
+            new WeightedKey("BMPT72",         5), // BMPT-72 Terminator
+            new WeightedKey("ZTZ99A",         5), // ZTZ-99A
         };
 
         private static readonly WeightedKey[] GdrIfvPool = new WeightedKey[]
@@ -51,12 +54,14 @@ namespace CampaignAllModern
 
         private static readonly WeightedKey[] GdrReconPool = new WeightedKey[]
         {
-            new WeightedKey("BMP2",   100),
+            new WeightedKey("BMPT72", 50),
+            new WeightedKey("BMP2",   50),
         };
 
         private static readonly WeightedKey[] UssrReconPool = new WeightedKey[]
         {
-            new WeightedKey("BMP2_SA", 100),
+            new WeightedKey("BMPT72",  50),
+            new WeightedKey("BMP2_SA", 50),
         };
 
         private static readonly WeightedKey[] UsaMbtPool = new WeightedKey[]
@@ -76,13 +81,14 @@ namespace CampaignAllModern
 
         private static readonly WeightedKey[] UsaIfvPool = new WeightedKey[]
         {
-            new WeightedKey("M2BRADLEY", 100),     // M2 Bradley (PUMAVJTF disabled in Campaign)
+            new WeightedKey("PUMAVJTF",  50),      // Puma VJTF (Spike + 30mm ABM, built on Bradley -> infantry safe)
+            new WeightedKey("M2BRADLEY", 50),      // M2 Bradley
         };
 
         private static readonly WeightedKey[] FrgIfvPool = new WeightedKey[]
         {
-            new WeightedKey("MARDER1A2", 60),      // Marder 1A2 (PUMAVJTF disabled in Campaign)
-            new WeightedKey("M2BRADLEY", 40),      // M2 Bradley
+            new WeightedKey("PUMAVJTF",  85),      // Puma VJTF
+            new WeightedKey("M2BRADLEY", 15),      // M2 Bradley
         };
 
         private static readonly Dictionary<string, WeightedKey[]> PoolByVanillaKey =
@@ -176,7 +182,7 @@ namespace CampaignAllModern
             Enabled = cat.CreateEntry<bool>("Enabled", true, description: "Replace all Campaign platoons and single units with modern vehicles.");
             CampaignOnly = cat.CreateEntry<bool>("CampaignOnly", true, description: "Only replace units during Campaign missions (leaves Instant Action / Proving Ground untouched).");
             LogSwaps = cat.CreateEntry<bool>("LogSwaps", true, description: "Log platoon/unit modern replacements to MelonLoader console.");
-            MelonLogger.Msg("Campaign All Modern v1.2.1 ready (T-14 Armata + Object 195 in USSR/GDR; all T-72, PUMAVJTF & BMPT72 disabled).");
+            MelonLogger.Msg("Campaign All Modern v1.1.0 ready (includes T-14 Armata; patches all Campaign platoons & solo flex spawns).");
         }
 
         private static bool ShouldRun()

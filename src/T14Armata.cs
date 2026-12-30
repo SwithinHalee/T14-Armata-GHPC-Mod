@@ -30,7 +30,7 @@ using GHPC.Vehicle;
 using GHPC.Weaponry;
 using GHPC.Weapons;
 
-[assembly: MelonInfo(typeof(T14ArmataMod.T14Mod), "T-14 Armata", "1.9.17", "Custom")]
+[assembly: MelonInfo(typeof(T14ArmataMod.T14Mod), "T-14 Armata", "1.9.18", "Custom")]
 [assembly: MelonGame("Radian Simulations LLC", "GHPC")]
 
 namespace T14ArmataMod
@@ -121,7 +121,7 @@ namespace T14ArmataMod
             T14Patches.Install(HarmonyInstance);
             T14UnitRegistry.RegisterEverywhere();
             CleanupStaleTopdownHudCache(false);
-            MelonLogger.Msg("[T14Armata] v1.9.17 initialized (donor=" + DONOR_KEY + ", assets=" + AssetDir + ")");
+            MelonLogger.Msg("[T14Armata] v1.9.18 initialized (donor=" + DONOR_KEY + ", assets=" + AssetDir + ")");
         }
 
         internal static void CleanupStaleTopdownHudCache(bool forceDelete)
@@ -180,6 +180,7 @@ namespace T14ArmataMod
             if (!T14Config.Enabled.Value) return;
             T14AfghanitAps.CleanupDead();
             T14UnitRegistry.RegisterEverywhere();
+            T14ArmataController.PruneAllControllers();
         }
     }
 
@@ -397,11 +398,129 @@ namespace T14ArmataMod
                         harmony.Patch(afFire, new HarmonyMethod(typeof(T14Patches), "ArmorLabFirePrefix"));
                     }
                 }
+
+                // End-Mission AAR Replay sync: DisplayAarShotImpl(int) is STATIC -> hide rogue/inactive T-14s & prevent double stacking!
+                MethodInfo aarDisplay = AccessTools.Method(typeof(AarController), "DisplayAarShotImpl", new Type[] { typeof(int) });
+                if (aarDisplay != null)
+                {
+                    harmony.Patch(aarDisplay, null, new HarmonyMethod(typeof(T14Patches), "AarDisplayShotPostfix"));
+                }
+
+                // Freeze AimablePlatform.LateUpdate on T-14 during End-Mission AAR so turret/gun stay locked to historical shot pose!
+                MethodInfo aimLateUpdate = AccessTools.Method(typeof(AimablePlatform), "LateUpdate");
+                if (aimLateUpdate != null)
+                {
+                    harmony.Patch(aimLateUpdate, new HarmonyMethod(typeof(T14Patches), "AimablePlatformLateUpdatePrefix"), null);
+                }
             }
             catch (Exception ex)
             {
                 MelonLogger.Error("[T14Armata] Harmony patch installation failed: " + ex);
             }
+        }
+
+        private static readonly FieldInfo AarActiveTreeField = AccessTools.Field(typeof(AarController), "_activeShotInfoTree");
+        private static readonly Type AarPoseInterfaceType = typeof(AarController).Assembly.GetType("GHPC.Weaponry.Interfaces.IAarPose");
+        private static readonly PropertyInfo AarPoseActiveProp = (AarPoseInterfaceType != null) ? AccessTools.Property(AarPoseInterfaceType, "Active") : null;
+        private static readonly PropertyInfo AarPoseUnitProp = (AarPoseInterfaceType != null) ? AccessTools.Property(AarPoseInterfaceType, "Unit") : null;
+
+        private static bool AimablePlatformLateUpdatePrefix(AimablePlatform __instance)
+        {
+            try
+            {
+                if (AarController.InAar && __instance != null && T14ArmataController.ManagedAimablePlatformIds.Contains(__instance.GetInstanceID()))
+                    return false;
+            }
+            catch { }
+            return true;
+        }
+
+        private static void AarDisplayShotPostfix(int shotIndex)
+        {
+            try
+            {
+                AarController inst = AarController.Instance;
+                if (inst == null || T14ArmataController.AllControllers.Count == 0) return;
+
+                HashSet<int> activeGoIds = new HashSet<int>();
+                bool hasPoseList = false;
+                if (AarActiveTreeField != null)
+                {
+                    object tree = AarActiveTreeField.GetValue(inst);
+                    if (tree != null)
+                    {
+                        FieldInfo rootF = AccessTools.Field(tree.GetType(), "root");
+                        object rootLeaf = (rootF != null) ? rootF.GetValue(tree) : null;
+                        if (rootLeaf != null)
+                        {
+                            FieldInfo dataF = AccessTools.Field(rootLeaf.GetType(), "Data");
+                            object shotObj = (dataF != null) ? dataF.GetValue(rootLeaf) : null;
+                            if (shotObj != null)
+                            {
+                                Type st = shotObj.GetType();
+                                FieldInfo posesF = AccessTools.Field(st, "UnitPoses");
+                                IList poses = (posesF != null) ? (posesF.GetValue(shotObj) as IList) : null;
+                                if (poses != null && poses.Count > 0)
+                                {
+                                    hasPoseList = true;
+                                    for (int i = 0; i < poses.Count; i++)
+                                    {
+                                        object p = poses[i];
+                                        if (p == null) continue;
+                                        PropertyInfo ap = AarPoseActiveProp ?? AccessTools.Property(p.GetType(), "Active");
+                                        PropertyInfo up = AarPoseUnitProp ?? AccessTools.Property(p.GetType(), "Unit");
+                                        bool isAct = (ap != null) && (bool)ap.GetValue(p, null);
+                                        if (isAct && up != null)
+                                        {
+                                            Component pc = up.GetValue(p, null) as Component;
+                                            if (pc != null) activeGoIds.Add(pc.gameObject.GetInstanceID());
+                                        }
+                                    }
+                                }
+                                FieldInfo shooterF = AccessTools.Field(st, "Shooter");
+                                Component sc = (shooterF != null) ? (shooterF.GetValue(shotObj) as Component) : null;
+                                if (sc != null) activeGoIds.Add(sc.gameObject.GetInstanceID());
+                                FieldInfo hitsF = AccessTools.Field(st, "HitUnits");
+                                IList hits = (hitsF != null) ? (hitsF.GetValue(shotObj) as IList) : null;
+                                if (hits != null)
+                                {
+                                    for (int i = 0; i < hits.Count; i++)
+                                    {
+                                        Component hc = hits[i] as Component;
+                                        if (hc != null) activeGoIds.Add(hc.gameObject.GetInstanceID());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                T14ArmataController.PruneAllControllers();
+                int activeCnt = 0, hiddenCnt = 0;
+                for (int i = 0; i < T14ArmataController.AllControllers.Count; i++)
+                {
+                    T14ArmataController ctrl = T14ArmataController.AllControllers[i];
+                    if (ctrl == null) continue;
+                    bool hide = ctrl.SpawnedDuringAar || !ctrl.gameObject.activeInHierarchy || ctrl.transform.position.y < -200f;
+                    if (!hide && hasPoseList && !activeGoIds.Contains(ctrl.gameObject.GetInstanceID()))
+                        hide = true;
+
+                    if (hide)
+                    {
+                        hiddenCnt++;
+                        ctrl.SetAarVisibility(false);
+                        if (ctrl.gameObject.activeSelf) ctrl.gameObject.SetActive(false);
+                    }
+                    else
+                    {
+                        activeCnt++;
+                        ctrl.SetAarVisibility(true);
+                        ctrl.SyncAarVisualState();
+                    }
+                }
+                MelonLogger.Msg("[T14Armata][AarDiag] shot=" + shotIndex + " active=" + activeCnt + " hidden=" + hiddenCnt);
+            }
+            catch (Exception ex) { MelonLogger.Warning("[T14Armata][AarDiag] Postfix warning: " + ex.Message); }
         }
 
         private static void ArmorLabFirePrefix()
@@ -587,9 +706,26 @@ namespace T14ArmataMod
                 }
                 go.name = "T14_Armata";
 
-                if (go.GetComponent<T14ArmataController>() == null)
+                T14ArmataController ctrl = go.GetComponent<T14ArmataController>();
+                if (ctrl == null) ctrl = go.AddComponent<T14ArmataController>();
+
+                // CRITICAL: Suppress rogue mid-AAR target respawns (e.g. Test Range respawning a target during End-Mission HitCam)
+                // which previously flashed the donor T-80B and stacked a 2nd T-14 Armata directly on top of the original unit!
+                bool inAarNow = false;
+                try { inAarNow = AarController.InAar; } catch { }
+                if (inAarNow)
                 {
-                    go.AddComponent<T14ArmataController>();
+                    Renderer[] initRs = go.GetComponentsInChildren<Renderer>(true);
+                    for (int i = 0; i < initRs.Length; i++)
+                    {
+                        Renderer r = initRs[i];
+                        if (r == null) continue;
+                        r.enabled = false;
+                        r.forceRenderingOff = true;
+                    }
+                    ctrl.MarkSpawnedDuringAar();
+                    go.SetActive(false);
+                    MelonLogger.Msg("[T14Armata][AAR] Suppressed rogue mid-AAR target respawn (prevents donor flash & model stacking).");
                 }
             }
             catch (Exception ex)
@@ -2073,16 +2209,120 @@ namespace T14ArmataMod
         private readonly List<EraXrayLink> _eraXrayLinks = new List<EraXrayLink>();
         private readonly HashSet<int> _eraXrayRendIds = new HashSet<int>();
 
+        internal static readonly List<T14ArmataController> AllControllers = new List<T14ArmataController>();
+        internal static readonly HashSet<int> ManagedAimablePlatformIds = new HashSet<int>();
+        private readonly List<int> _ownedAimableIds = new List<int>();
+        private bool _spawnedDuringAar;
+        private int _visualLayer = 0;
+
+        public bool SpawnedDuringAar { get { return _spawnedDuringAar; } }
+
+        public static void PruneAllControllers()
+        {
+            for (int i = AllControllers.Count - 1; i >= 0; i--)
+                if (AllControllers[i] == null) AllControllers.RemoveAt(i);
+        }
+
+        public void MarkSpawnedDuringAar()
+        {
+            _spawnedDuringAar = true;
+            SetAarVisibility(false);
+        }
+
+        public void SetArmorRigActiveSafe(bool active)
+        {
+            if (_armorRigRoot != null && _armorRigRoot.activeSelf != active)
+                _armorRigRoot.SetActive(active);
+        }
+
+        public void SetAarVisibility(bool active)
+        {
+            SetArmorRigActiveSafe(active);
+            // If _turretBone detached during cook-off, gameObject.SetActive(false) does NOT hide TurretAnchor!
+            if (TurretAnchor != null && !TurretAnchor.IsChildOf(transform) && TurretAnchor.gameObject.activeSelf != active)
+                TurretAnchor.gameObject.SetActive(active);
+            if (_hullAnchor != null && _hullAnchor.gameObject.activeSelf != active)
+                _hullAnchor.gameObject.SetActive(active);
+        }
+
+        private void EnforceExteriorRenderersVisible(bool wantXray)
+        {
+            if (!_rigReady || _spawnedDuringAar) return;
+            if (_hullAnchor != null && !_hullAnchor.gameObject.activeSelf) _hullAnchor.gameObject.SetActive(true);
+            if (TurretAnchor != null && !TurretAnchor.gameObject.activeSelf) TurretAnchor.gameObject.SetActive(true);
+            if (GunAnchor != null && !GunAnchor.gameObject.activeSelf) GunAnchor.gameObject.SetActive(true);
+            ShadowCastingMode wantShad = wantXray ? ShadowCastingMode.Off : ShadowCastingMode.On;
+            for (int i = 0; i < _t14Renderers.Count; i++)
+            {
+                MeshRenderer mr = _t14Renderers[i];
+                if (mr == null) continue;
+                if (!mr.gameObject.activeSelf) mr.gameObject.SetActive(true);
+                if (!mr.enabled) mr.enabled = true;
+                if (mr.forceRenderingOff) mr.forceRenderingOff = false;
+                if (mr.gameObject.layer != _visualLayer) mr.gameObject.layer = _visualLayer;
+                Material[] wantMats = wantXray ? _t14GhostMaterials[i] : _t14NormalMaterials[i];
+                if (wantMats != null && wantMats.Length > 0 && mr.sharedMaterial != wantMats[0])
+                    mr.sharedMaterials = wantMats;
+                if (mr.shadowCastingMode != wantShad) mr.shadowCastingMode = wantShad;
+            }
+        }
+
+        public void SyncAarVisualState()
+        {
+            if (!_rigReady || _spawnedDuringAar) return;
+            bool wantXray = false;
+            try { wantXray = AarController.ShowXray; } catch { }
+            EnforceExteriorRenderersVisible(wantXray);
+            SyncAnchorsAndWeaponMuzzles();
+            if (_armorHullHolder != null && _hullAnchor != null)
+            {
+                _armorHullHolder.position = _hullAnchor.position;
+                _armorHullHolder.rotation = _hullAnchor.rotation;
+                _armorHullHolder.localScale = _hullAnchor.lossyScale;
+            }
+            if (_armorTurretHolder != null && TurretAnchor != null)
+            {
+                _armorTurretHolder.position = TurretAnchor.position;
+                _armorTurretHolder.rotation = TurretAnchor.rotation;
+                _armorTurretHolder.localScale = TurretAnchor.lossyScale;
+            }
+            if (_armorGunHolder != null && GunAnchor != null)
+            {
+                _armorGunHolder.position = GunAnchor.position;
+                _armorGunHolder.rotation = GunAnchor.rotation;
+                _armorGunHolder.localScale = GunAnchor.lossyScale;
+            }
+        }
+
         private void Awake()
         {
             UnitComp = GetComponent<Unit>();
             RwsAmmoMax = Mathf.Max(50, T14Config.RwsAmmoCapacity.Value);
             RwsAmmoRemaining = RwsAmmoMax;
             _rwsBlackHot = T14Config.ThermalDefaultBlackHot.Value;
+            if (!AllControllers.Contains(this)) AllControllers.Add(this);
+        }
+
+        private void OnEnable()
+        {
+            if (_spawnedDuringAar)
+            {
+                SetAarVisibility(false);
+                return;
+            }
+            SetAarVisibility(true);
+        }
+
+        private void OnDisable()
+        {
+            SetAarVisibility(false);
         }
 
         private void OnDestroy()
         {
+            AllControllers.Remove(this);
+            for (int i = 0; i < _ownedAimableIds.Count; i++) ManagedAimablePlatformIds.Remove(_ownedAimableIds[i]);
+            _ownedAimableIds.Clear();
             StopRwsAudio();
             if (_hookedMainFired && MainWeapon != null)
             {
@@ -2115,6 +2355,10 @@ namespace T14ArmataMod
                 ActivePlayerT14 = null;
                 UnitBoundsCache.Clear();
             }
+            if (TurretAnchor != null && !TurretAnchor.IsChildOf(transform))
+            {
+                UnityEngine.Object.Destroy(TurretAnchor.gameObject);
+            }
             if (_armorRigRoot != null)
             {
                 UnityEngine.Object.Destroy(_armorRigRoot);
@@ -2124,11 +2368,23 @@ namespace T14ArmataMod
 
         private void Start()
         {
+            if (_spawnedDuringAar)
+            {
+                SetAarVisibility(false);
+                gameObject.SetActive(false);
+                return;
+            }
             StartCoroutine(SetupRoutine());
         }
 
         private IEnumerator SetupRoutine()
         {
+            if (_spawnedDuringAar)
+            {
+                SetAarVisibility(false);
+                gameObject.SetActive(false);
+                yield break;
+            }
             BuildVisualRig();
 
             yield return null;
@@ -2175,7 +2431,7 @@ namespace T14ArmataMod
             }
             SetupMobility();
 
-            MelonLogger.Msg("[T14Armata] v1.9.17 fully initialized on " + gameObject.name);
+            MelonLogger.Msg("[T14Armata] v1.9.18 fully initialized on " + gameObject.name);
         }
 
         private bool IsOurVisualNode(Transform t)
@@ -2777,6 +3033,7 @@ namespace T14ArmataMod
             AttachPartMesh(GunAnchor, "T14_GunMesh", T14MeshAssets.GetGunPart(), 0.35f, visualLayer);
 
             _rigReady = true;
+            _visualLayer = visualLayer;
             MelonLogger.Msg("[T14Armata] Mounted visual rig (turretZ=" + turretLocalZ.ToString("F2") + ", turretParentedToBone=" + _turretParentedToBone + ", visualLayer=" + visualLayer + ")");
         }
 
@@ -5078,6 +5335,12 @@ namespace T14ArmataMod
         private void LateUpdate()
         {
             if (!_rigReady) return;
+            if (_spawnedDuringAar || transform.position.y < -200f)
+            {
+                SetAarVisibility(false);
+                return;
+            }
+            SetArmorRigActiveSafe(gameObject.activeInHierarchy);
 
             for (int i = 0; i < _hiddenDonorRenderers.Count; i++)
             {
@@ -5086,12 +5349,14 @@ namespace T14ArmataMod
             }
 
             // Smoothly ghost our sleek 3D T-14 Armata shell & guarantee T-14 interior X-Ray visibility when pressing 'O' or in AAR!
+            bool inAarNow = false;
             bool wantXray = false;
             try
             {
+                inAarNow = AarController.InAar;
                 if (AarController.ShowXray)
                 {
-                    if (AarController.InAar ||
+                    if (inAarNow ||
                         (PlayerInput.Instance != null && PlayerInput.Instance.CurrentPlayerUnit == UnitComp))
                     {
                         wantXray = true;
@@ -5099,6 +5364,12 @@ namespace T14ArmataMod
                 }
             }
             catch { }
+
+            // Protect all T-14 3D exterior meshes from GHPCCombatOverhaul hull-break forceRenderingOff during End-Mission AAR!
+            if (inAarNow || (UnitComp != null && !UnitComp.Destroyed))
+            {
+                EnforceExteriorRenderersVisible(wantXray);
+            }
 
             if (wantXray != _lastXrayState)
             {
@@ -7785,6 +8056,8 @@ namespace T14ArmataMod
             {
                 AimablePlatform ap = platforms[i];
                 if (ap == null) continue;
+                int apId = ap.GetInstanceID();
+                if (ManagedAimablePlatformIds.Add(apId)) _ownedAimableIds.Add(apId);
                 string n = (ap.Name + " " + (ap.Transform != null ? ap.Transform.name : "")).ToLowerInvariant();
                 if (n.IndexOf("turret") >= 0)
                 {
